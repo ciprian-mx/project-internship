@@ -10,7 +10,8 @@ It is made for students in any field, from software to architecture to law. It r
 
 1. Install [Python](https://www.python.org/downloads/) 3.8 or newer. On Windows, tick "Add python.exe to PATH". Anaconda works too.
 2. Download this repository (Code, then Download ZIP) and unpack it, or clone it.
-3. Double-click `start.bat` on Windows. On macOS and Linux run `sh start.sh`.
+3. On Windows, double-click `start.bat`. If Windows warns you about the file, choose "More info", then "Run anyway".
+   On macOS and Linux, open a terminal, type `sh` and a space, drag `start.sh` into the window and press Enter.
 
 The app opens in your browser. The first time it asks for your CV, reads it on your computer and fills in what it finds: name, contact details, studies, languages and skills. You check that, say what you are looking for, and the first search starts. This takes about three minutes. Without a CV you fill in the pages by hand.
 
