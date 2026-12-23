@@ -1,0 +1,135 @@
+"""Made-up data for trying the app and for screenshots: python -m app --demo
+
+Every person and company here is invented. The data goes to a temporary folder.
+"""
+import atexit
+import datetime as dt
+import shutil
+import tempfile
+import time
+from pathlib import Path
+
+from . import score
+from .store import Store
+from .util import write_bytes, write_text
+
+LETTER = """Dear Petrel team,
+
+Your write-up on teaching small speech models from a large one is the reason I am applying: [name the one result from the article that surprised you].
+
+For my third-year project I trained a keyword spotter that runs on a phone. I collected the recordings, wrote the training code in PyTorch and brought the error rate from 9% to 4% by cleaning the labels rather than by making the model larger.
+
+I also tutor first-year students in algorithms, so I am used to explaining a decision to people who will question it. [Say in one sentence what you want to learn from this team.]
+
+I can work full time from 14 June to 12 September.
+
+Ines Vale
+"""
+
+POSTING = """Machine Learning Intern
+
+We build speech recognition for ships and harbours, where the noise never stops.
+
+What you will do
+- Train and evaluate small speech models
+- Build the tools that clean our recordings
+- Show your results to the whole team at the end
+
+Who we look for
+- You are studying computer science or a related field (bachelor's or master's)
+- You write clear Python and have used PyTorch or JAX
+- You can work with us for 10 to 12 weeks between June and September
+"""
+
+
+def small_pdf(lines):
+    """A plain one-page PDF, written by hand so that no library is needed."""
+    esc = lambda s: s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+    text = "BT /F1 11 Tf 15 TL 60 780 Td " + " ".join("(%s) Tj T*" % esc(x) for x in lines) + " ET"
+    parts = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+             "<< /Length %d >>\nstream\n%s\nendstream" % (len(text), text), "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, places = "%PDF-1.4\n", []
+    for i, p in enumerate(parts, 1):
+        places.append(len(out))
+        out += "%d 0 obj\n%s\nendobj\n" % (i, p)
+    start = len(out)
+    out += "xref\n0 6\n0000000000 65535 f \n" + "".join("%010d 00000 n \n" % x for x in places)
+    return (out + "trailer << /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % start).encode("latin-1")
+
+
+def _folder():
+    """A temporary folder that goes away with the demo, or a day later if the window was simply closed."""
+    for old in Path(tempfile.gettempdir()).glob("internship-demo-*"):
+        try:
+            if time.time() - old.stat().st_mtime > 86400:
+                shutil.rmtree(str(old), ignore_errors=True)
+        except OSError:
+            continue
+    folder = tempfile.mkdtemp(prefix="internship-demo-")
+    atexit.register(shutil.rmtree, folder, ignore_errors=True)
+    return folder
+
+
+def make(folder=None):
+    root = Path(folder or _folder())
+    store, day = Store(root), lambda n: (dt.date.today() + dt.timedelta(days=n)).isoformat()
+    year = dt.date.today().year + (dt.date.today().month > 8)
+    store.create({
+        "person": {"first_name": "Ines", "last_name": "Vale", "email": "ines.vale@example.com", "phone": "+34 600 000 000", "city": "Valencia", "country": "Spain", "citizenship": ["Spain"],
+                   "linkedin": "https://www.linkedin.com/in/example", "github": "https://github.com/example"},
+        "studies": {"university": "Example University", "country": "Spain", "faculty": "Computer Science", "degree": "Bachelor of Computer Science", "level": "bachelor", "year": 3, "years": 4,
+                    "start": "%d-09" % (year - 3), "graduation": "%d-07" % (year + 1), "grade": "8.4 / 10", "grade_note": "10 is the top grade, 5 a pass"},
+        "available": {"from": "%d-06-14" % year, "to": "%d-09-12" % year}, "languages": ["Spanish", "English", "German"],
+        "search": {"season": year, "every_day": False, "regions": {"EU": 3, "Switzerland": 3, "UK": 2, "Remote": 2}, "roles": {"ml": 3, "software": 2, "research": 2, "data": 1}},
+        "skills": ["Python", "PyTorch", "C++", "SQL", "Git", "Linux", "React", "speech recognition", "algorithms"],
+        "extra": [{"label": "English level", "value": "C1 (IELTS 7.5)"}]})
+    for name, label, use, line in (("ML.pdf", "Machine learning", "ML, research and data roles", "Third-year project: keyword spotting on a phone"),
+                                   ("Software.pdf", "Software", "Backend and full-stack roles", "Student job: booking system for the university library")):
+        write_bytes(store.path("cvs", name), small_pdf(["Ines Vale", "ines.vale@example.com", "", "This is a made-up CV for the demo.", "", line]))
+        store.label_cv(name, label, use)
+    asks = {"ml": "Requirements:\n- Python and PyTorch or TensorFlow\n- Machine learning\n- Git\nNice to have:\n- Docker and Kubernetes", "web": "Requirements:\n- React and TypeScript\n- SQL\n- Git and CI/CD\nNice to have:\n- AWS",
+            "vision": "Requirements:\n- C++ or Python\n- Computer vision\n- Linux\nNice to have:\n- Robotics and CUDA", "data": "Requirements:\n- Python and SQL\n- Statistics\nNice to have:\n- Spark and Airflow"}
+
+    def fit(verdict, *why, **facts):
+        needs = score.needs(asks[facts.pop("asks", "ml")])
+        return dict({"verdict": verdict, "why": list(why), "facts": facts, "quote": "", "checked": day(0), "needs": needs}, **({"asks": len(why)} if verdict == "check" else {}))
+
+    refused = {"verdict": "unread", "why": ["This site does not let programs read its postings. Open it, copy its text and paste it here."], "facts": {}, "quote": "", "checked": day(0), "kind": "refused",
+               "tries": 1, "again": day(14) + "T09:00:00"}
+    apps = [
+        dict(company="Petrel Speech", role="Machine Learning Intern", location="Rotterdam, Netherlands", url="https://example.com/petrel", region="EU", due=day(1), deadline=day(6), cv="ML.pdf", kind="startup",
+             letter={"title": "Cover letter"}, fit=fit("open", "Open to bachelor's students", Level="Bachelor's or master's students", Length="10 to 12 weeks", Pay="EUR 1,400 per month"),
+             answers=[{"q": "What did you build that you are proud of?", "a": "A keyword spotter that runs on a phone without a connection. I cut its error rate from 9% to 4% by cleaning the training labels."}], notes="Mira from the robotics club worked there last summer."),
+        dict(company="Northlight Robotics", role="Perception Intern", location="Zurich, Switzerland", url="https://example.com/northlight", region="Switzerland", due=day(4), cv="ML.pdf", letter={"title": "Cover letter"}, fit=fit("open", "Your graduation date fits", Graduation="2027 or later", asks="vision")),
+        dict(company="Quillwork", role="Software Engineering Intern", location="Berlin, Germany", url="https://example.com/quillwork", region="EU", due=day(9), letter={"title": "Cover letter"}, fit=fit("check", "The posting does not say which students can apply", asks="web")),
+        dict(company="Harbour Institute", role="Summer research programme", location="Copenhagen, Denmark", url="https://example.com/harbour", region="EU", deadline=day(31), cv="ML.pdf", kind="research", letter={"title": "Motivation letter"}),
+        dict(company="Fathom Grid", role="Backend Intern", location="Remote, Europe", region="Remote", status="oa", applied=day(-12), due=day(2), next="Online test, 90 minutes"),
+        dict(company="Tern Compute", role="Compiler Intern", location="Cambridge, UK", region="UK", status="interview", applied=day(-25), due=day(5), next="Call with the team at 15:00"),
+        dict(company="Oakline Maps", role="Data Engineering Intern", location="Vienna, Austria", region="EU", status="applied", applied=day(-1)),
+        dict(company="Sable Studio", role="Full-stack Intern", location="Lisbon, Portugal", region="EU", status="applied", applied=day(-2)),
+        dict(company="Lumen Atlas", role="AI Engineering Intern", location="Paris, France", region="EU", status="applied", applied=day(-9)),
+        dict(company="Kestrel Pay", role="Software Intern", location="London, UK", region="UK", status="rejected", applied=day(-40)),
+    ]
+    ids = [store.create_app(a)["id"] for a in apps]
+    store.save_letter(ids[0], LETTER)
+    store.save_letter(ids[1], LETTER.replace("Petrel", "Northlight").replace("[name the one result from the article that surprised you]", "that your robot learned a staircase in a night").replace(
+        " [Say in one sentence what you want to learn from this team.]", ""))
+    write_text(store.app_dir(ids[0]) / "posting.txt", "https://example.com/petrel\n\n" + POSTING)
+    store.save_task({"title": "Ask Professor Marin for a recommendation letter", "due": day(3), "app": ids[3]})
+    store.save_task({"title": "Follow up with Lumen Atlas if there is no answer", "due": day(5), "app": ids[8], "kind": "follow-up"})
+    names = [("Gannet Systems", "Machine Learning Intern", "Amsterdam, Netherlands", "EU", 91, "startup", "YC W24", fit("open", "Open to bachelor's students", "Your graduation date fits", Level="Bachelor's or master's students", Dates="June to September", Pay="EUR 2,000 per month")),
+             ("Alder Vision", "Computer Vision Intern", "Lausanne, Switzerland", "Switzerland", 88, "job", "", fit("open", "Wants penultimate-year students, which you are", Length="12 weeks", asks="vision")),
+             ("Moss and Reed", "Software Engineer Intern", "Munich, Germany", "EU", 79, "job", "", fit("open", "Open to bachelor's students", asks="web")),
+             ("Copperline", "AI Research Intern", "London, UK", "UK", 77, "startup", "a16z", fit("check", "The posting does not say which students can apply", "You would need a visa for the UK")),
+             ("Brightwater", "Platform Engineering Intern", "Dublin, Ireland", "EU", 74, "job", "", fit("check", "Runs May to August; you are free from 14 June", Dates="May to August", asks="web")),
+             ("Juniper Lane", "Data Science Intern", "Stockholm, Sweden", "EU", 70, "job", "", None),
+             ("Saltmarsh", "Software Intern", "Ghent, Belgium", "EU", 76, "job", "", refused),
+             ("Halyard", "NLP Intern", "Paris, France", "EU", 86, "startup", "", fit("closed", "Takes 6 months; you are free for 13 weeks", Length="6 months"))]
+    store.add_matches({"demo%02d" % i: dict(company=c, title=t, location=l, region=r, score=s, kind=k, tag=tag, fit=f or {}, url="https://example.com/%d" % i, posted=day(-3 - i), source="Demo",
+                                            why=[], state="closed" if f and f["verdict"] == "closed" else "new", found=day(0)) for i, (c, t, l, r, s, k, tag, f) in enumerate(names)})
+    store.add_request("cv", ids[2], "Put the library booking system first")
+    done = store.add_request("letter", ids[0], "Make it shorter")
+    store.close_request(done["id"], "Cut it to 120 words and left two gaps for you.")
+    store.set_state(last_search=day(0) + "T08:12:00", searches=[{"time": day(0) + "T08:12:00", "new": 6, "closed": 1, "missed": [], "checked": 7, "gone": 0, "startups": 2, "scanned": 9120, "seconds": 41}])
+    return root

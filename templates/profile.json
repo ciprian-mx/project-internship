@@ -1,0 +1,53 @@
+{
+ "person": {
+  "first_name": "",
+  "last_name": "",
+  "file_name": "",
+  "email": "",
+  "phone": "",
+  "city": "",
+  "country": "",
+  "citizenship": [],
+  "linkedin": "",
+  "github": "",
+  "website": ""
+ },
+ "studies": {
+  "university": "",
+  "country": "",
+  "faculty": "",
+  "degree": "",
+  "level": "bachelor",
+  "year": null,
+  "years": null,
+  "start": "",
+  "graduation": "",
+  "grade": "",
+  "grade_note": ""
+ },
+ "available": {
+  "from": "",
+  "to": ""
+ },
+ "languages": [],
+ "skills": [],
+ "work": {},
+ "extra": [],
+ "search": {
+  "season": null,
+  "terms": ["summer"],
+  "positions": {"internship": true},
+  "regions": {},
+  "roles": {},
+  "words": {},
+  "paid_only": true,
+  "skip_companies": [],
+  "skip_words": [],
+  "sources": {},
+  "new_per_day": 40,
+  "startups_per_day": 15,
+  "every_day": true
+ },
+ "assistant": {"provider": "", "model": "", "base": ""},
+ "goal_per_week": 5
+}

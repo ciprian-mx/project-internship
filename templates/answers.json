@@ -1,0 +1,9 @@
+[
+ {"id": "a-start", "q": "When can you start, and for how long?", "a": "I can work full time from {from} to {to}."},
+ {"id": "a-move", "q": "Are you willing to relocate?", "a": "Yes, I can move for the length of the internship."},
+ {"id": "a-pay", "q": "What are your salary expectations?", "a": "I am flexible and happy with your usual pay for interns at my level."},
+ {"id": "a-why", "q": "Why do you want to work at this company?", "a": "[One concrete thing they build or published, and why it matters to you. Two or three sentences.]"},
+ {"id": "a-project", "q": "Tell us about a project you are proud of", "a": "[What you built, what was hard about it, what the result was. Use numbers where you have them.]"},
+ {"id": "a-learn", "q": "What do you hope to learn?", "a": "[One skill from the posting that you have started on and want to use in real work.]"},
+ {"id": "a-found", "q": "How did you hear about us?", "a": "[Where you found the posting]"}
+]

@@ -1,0 +1,155 @@
+# This repository is public. Your applications, letters, CVs and found internships are not.
+#
+# 1. Everything is ignored, then the parts of the public project are let back in. A new file or
+#    folder stays private until somebody adds it to this list on purpose.
+# 2. Inside those parts, file types that usually hold personal data or secrets stay out as well.
+# 3. A check before every commit looks at names and content (.githooks/pre-commit, app/guard.py).
+#
+# See what would be published:  python -m app guard
+
+/*
+!/.gitignore
+!/.gitattributes
+!/.githooks/
+!/.github/
+!/app/
+!/config/
+!/docs/
+!/templates/
+!/tests/
+!/README.md
+!/AGENTS.md
+!/CLAUDE.md
+!/LICENSE
+!/start.bat
+!/start.sh
+
+# ---- your data: profile, applications, letters, CVs, matches, requests, keys, backups
+private/
+private*/
+data/
+applications/
+letters/
+cvs/
+cv/
+backups/
+trash/
+exports/
+matches*.json
+seen*.json
+profile.local.json
+boards.json
+
+# ---- documents
+*.pdf
+*.doc
+*.docx
+*.docm
+*.odt
+*.rtf
+*.pages
+*.tex
+*.ppt
+*.pptx
+*.ps
+
+# ---- tables and exports
+*.csv
+*.tsv
+*.xls
+*.xlsx
+*.xlsm
+*.ods
+*.numbers
+
+# ---- mail, calendars, contacts
+*.eml
+*.msg
+*.mbox
+*.pst
+*.ics
+*.vcf
+
+# ---- passwords, keys, logins
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.kdbx
+*.gpg
+*.asc
+id_rsa*
+id_ed25519*
+.netrc
+.npmrc
+.pypirc
+*credential*
+*secret*
+*password*
+*token*.json
+client_id*.json
+service-account*.json
+cookies*
+*.cookies
+storage_state*.json
+*.har
+
+# ---- databases, logs, archives, copies
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+*.tgz
+*.bak
+*.orig
+*.old
+*.tmp
+*.part
+~$*
+
+# ---- pictures: only the ones in docs/images, which come from the demo with made-up data
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.webp
+*.bmp
+*.heic
+*.tif
+*.tiff
+*.mp4
+*.mov
+!/docs/images/*.png
+
+# ---- tools
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+node_modules/
+.claude/
+.codex/
+.agents/
+.antigravity/
+.cursor/
+.vscode/
+.idea/
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini

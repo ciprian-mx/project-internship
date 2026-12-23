@@ -1,0 +1,12 @@
+[
+ {"id": "early", "title": "Apply in the first days", "text": "Many companies read applications as they arrive and stop when they have enough. Look through new postings every day and send the good ones the same week.", "done": false},
+ {"id": "goal", "title": "Set a weekly number and keep it", "text": "Five good applications every week beat thirty in one night. The Today page counts them for you.", "done": false},
+ {"id": "referral", "title": "Ask for a referral before you apply", "text": "Look for people from your university at the company and ask one short question first. The copy sheet has a message for this. Many companies only accept a referral before you apply yourself.", "done": false},
+ {"id": "onepage", "title": "Keep your CV to one page", "text": "Put your strongest, most recent proof in the top third. Use numbers. Remove what does not help for this kind of role.", "done": false},
+ {"id": "public", "title": "Give people something to open", "text": "A portfolio, a project page, a published text or a repository with a clear description. Put the best two or three first and say in one line what each of them is.", "done": false},
+ {"id": "practice", "title": "Practise for online tests now", "text": "Invitations often arrive within days and expire fast. Do one or two timed exercises a day of the kind your field uses, such as coding problems, case studies or numerical tests.", "done": false},
+ {"id": "follow", "title": "Follow up once after two weeks", "text": "One short, polite message with something new in it. The app sets the reminder when you mark an application as sent.", "done": false},
+ {"id": "dates", "title": "Ask when only the dates do not fit", "text": "Startups and smaller companies often move an internship by a few weeks. Ask before you skip one.", "done": false},
+ {"id": "professors", "title": "Ask your professors", "text": "They know labs, companies and former students. Ask one of them for a name, not for a job, and ask for recommendation letters at least three weeks ahead.", "done": false},
+ {"id": "funding", "title": "Check funding from your university", "text": "Your international or careers office knows the grants for internships and their closing dates. In Europe, an Erasmus+ traineeship grant can pay part of an internship abroad.", "done": false}
+]

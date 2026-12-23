@@ -1,0 +1,25 @@
+{
+"about": "Job sites that the app does not read, because they ask programs to stay away or need a sign-in. The app only writes your words into their search and opens it in your browser. {what} is the kind of work, {where} the place, {host} the address for the country. countries: shown only when one of these is on your list of places.",
+"sites": [
+{"name": "LinkedIn", "about": "The largest list. Shows who works at the company, so you can ask for a referral.", "url": "https://www.linkedin.com/jobs/search/?keywords={what}%20internship&location={where}&f_E=1&sortBy=DD"},
+{"name": "Google Jobs", "about": "Collects postings from many other sites.", "url": "https://www.google.com/search?q={what}%20internship%20{where}&udm=8"},
+{"name": "Indeed", "about": "Many small and local companies.", "url": "https://{host}/jobs?q={what}%20internship&l={where}&sort=date", "host": "www.indeed.com",
+ "hosts": {"UK": "uk.indeed.com", "Germany": "de.indeed.com", "France": "fr.indeed.com", "Netherlands": "nl.indeed.com", "Belgium": "be.indeed.com", "Austria": "at.indeed.com", "Switzerland": "ch.indeed.com", "Spain": "es.indeed.com", "Italy": "it.indeed.com", "Portugal": "pt.indeed.com", "Ireland": "ie.indeed.com", "Poland": "pl.indeed.com", "Romania": "ro.indeed.com", "Sweden": "se.indeed.com", "Denmark": "dk.indeed.com", "Norway": "no.indeed.com", "Finland": "fi.indeed.com", "Czechia": "cz.indeed.com", "Hungary": "hu.indeed.com", "Greece": "gr.indeed.com", "Canada": "ca.indeed.com", "Australia": "au.indeed.com", "India": "in.indeed.com", "Singapore": "sg.indeed.com", "Japan": "jp.indeed.com"}},
+{"name": "EURES", "about": "The job portal of the European Union, with postings from every public employment service.", "url": "https://europa.eu/eures/portal/jv-se/search?page=1&resultsPerPage=10&orderBy=MOST_RECENT&keywordsEverywhere={what}%20internship&lang=en", "countries": ["EU"]},
+{"name": "ErasmusIntern", "about": "Traineeships that an Erasmus+ grant can pay for.", "url": "https://erasmusintern.org/traineeships?search_api_fulltext={what}", "countries": ["EU"]},
+{"name": "Welcome to the Jungle", "about": "Companies with a detailed page of their own, strongest in France.", "url": "https://www.welcometothejungle.com/en/jobs?query={what}%20internship&aroundQuery={where}", "countries": ["EU"]},
+{"name": "JobTeaser", "about": "What career offices of European universities use.", "url": "https://www.jobteaser.com/en/job-offers?q={what}&contract=internship", "countries": ["EU", "Switzerland"]},
+{"name": "The Hub", "about": "Startups in the Nordic countries.", "url": "https://thehub.io/jobs?search={what}&positionTypes=internship", "countries": ["Denmark", "Sweden", "Norway", "Finland", "Iceland"]},
+{"name": "StepStone", "about": "Large list for Germany.", "url": "https://www.stepstone.de/jobs/praktikum-{what}", "countries": ["Germany"]},
+{"name": "jobs.ch", "about": "The largest list for Switzerland.", "url": "https://www.jobs.ch/en/vacancies/?term={what}%20internship", "countries": ["Switzerland"]},
+{"name": "eJobs", "about": "The largest list for Romania.", "url": "https://www.ejobs.ro/locuri-de-munca/{what}%20internship", "countries": ["Romania"]},
+{"name": "Hipo", "about": "Internships and trainee programmes for students in Romania.", "url": "https://www.hipo.ro/locuri-de-munca/cautajob/Toate-Domeniile/Toate-Orasele/{what}%20internship", "countries": ["Romania"]},
+{"name": "Gradcracker", "about": "Science, technology and engineering placements in the UK.", "url": "https://www.gradcracker.com/search/technology-it/work-placements-internships", "countries": ["UK"]},
+{"name": "targetjobs", "about": "Internships and placements in the UK, in every field.", "url": "https://targetjobs.co.uk/search/jobs?query={what}", "countries": ["UK"]},
+{"name": "Handshake", "about": "Works with the career office of your university. Sign in with your student email.", "url": "https://joinhandshake.com/", "countries": ["US", "UK", "Germany", "France"]},
+{"name": "USAJOBS", "about": "Internships in the US government, for citizens.", "url": "https://www.usajobs.gov/Search/Results?k={what}&hp=student", "countries": ["US"]},
+{"name": "Job Bank", "about": "The list of the government of Canada.", "url": "https://www.jobbank.gc.ca/jobsearch/jobsearch?searchstring={what}+intern", "countries": ["Canada"]},
+{"name": "Prosple", "about": "Internships for students in Australia and New Zealand.", "url": "https://au.prosple.com/search-jobs?keywords={what}", "countries": ["Australia", "New Zealand"]},
+{"name": "Internshala", "about": "The largest list for students in India.", "url": "https://internshala.com/internships/keywords-{what}/", "countries": ["India"]}
+]
+}

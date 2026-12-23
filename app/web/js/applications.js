@@ -1,0 +1,68 @@
+// Applications: everything you want to apply to or have applied to, as a list or a board.
+import { S, button, choice, date, due, grade, h, head, kept, sorter, tabs } from "./core.js";
+import { missing } from "./today.js";
+import { newApplication, setStage, stageName, stagePick } from "./parts.js";
+
+const F = { tab: "wish", text: "", ...JSON.parse(sessionStorage.getItem("applications") || "{}") };
+const TABS = [
+  ["wish", "To apply", ["wish"]],
+  ["applied", "Waiting for an answer", ["applied"]],
+  ["talks", "Assessments and interviews", ["oa", "interview", "offer"]],
+  ["hold", "On hold", ["hold"]],
+  ["closed", "Closed", ["rejected", "withdrawn"]],
+  ["all", "All", null],
+];
+
+const first = (a) => [a.due, a.deadline].filter(Boolean).sort()[0] || "";
+const byName = (a, b) => a.company.localeCompare(b.company);
+const ORDER = {
+  due: (a, b) => (first(a) || "9999").localeCompare(first(b) || "9999") || byName(a, b), fit: (a, b) => (b.rated ? b.rated.total : -1) - (a.rated ? a.rated.total : -1) || byName(a, b),
+  sent: (a, b) => (b.applied || "").localeCompare(a.applied || "") || byName(a, b), changed: (a, b) => (b.updated || "").localeCompare(a.updated || "") || byName(a, b), company: byName,
+};
+const SORTS = [["due", "Due first"], ["fit", "Best fit"], ["sent", "Sent last"], ["changed", "Changed last"], ["company", "Company"]];
+
+export const title = () => "Applications";
+
+export function render() {
+  sessionStorage.setItem("applications", JSON.stringify(F));
+  const redraw = () => window.dispatchEvent(new Event("redraw")), look = kept.get("applications-look") || "list";
+  const inTab = (t) => S.d.apps.filter((a) => !t[2] || t[2].includes(a.status));
+  const words = F.text.toLowerCase().split(/\s+/).filter(Boolean);
+  const match = (a) => words.every((w) => `${a.company} ${a.role} ${a.location} ${a.notes}`.toLowerCase().includes(w));
+  // What is still to send has no date of sending, and what is sent has no due date, so each kind keeps its own order.
+  const wish = F.tab === "wish", sort = sorter(wish ? "to-apply" : "applications", SORTS.filter((s) => s[0] !== (wish ? "sent" : "due")), wish ? "due" : "sent", redraw);
+  const sorted = (rows) => rows.filter(match).sort(ORDER[sort.value]);
+  const rows = sorted(inTab(TABS.find((t) => t[0] === F.tab)));
+  return h("div",
+    head("Applications", "", choice("Look", [["list", "List"], ["board", "Board"]], look, (v) => (kept.set("applications-look", v), redraw())), button("Add an application", () => newApplication(), "primary")),
+    look === "list" && tabs("Stage", TABS.map((t) => [t[0], t[1], inTab(t).length]).filter((t) => t[2] || t[0] === F.tab), F.tab, (v) => ((F.tab = v), redraw())),
+    h("div.leaf",
+      h("div.filters", h("input", { type: "search", value: F.text, placeholder: "Filter by company, role, place or note", "aria-label": "Filter", oninput: (e) => { F.text = e.target.value; redraw(); } }), sort.el),
+      look === "board" ? board(sorted(S.d.apps)) : rows.length ? table(rows) : h("p.empty", F.text ? "Nothing fits this filter." : ["Nothing here yet. Save a posting from ", h("a", { href: "#/find" }, "Find"), ", or add one with its link."])));
+}
+
+function table(rows) {
+  const wish = F.tab === "wish";
+  return h("table.apps", h("thead", h("tr", ["Company", "Fit", "Stage", wish ? "Still missing" : "Sent", wish ? "Due" : "Next"].map((t) => h("th", { scope: "col" }, t)))),
+    h("tbody", rows.map((a) => {
+      const left = missing(a);
+      return h("tr", { onclick: (e) => !e.target.closest("a, select, button") && (location.hash = `#/app/${a.id}`) },
+        h("td", h("a", { href: `#/app/${a.id}` }, a.company), h("span", a.role), h("small", a.location)),
+        h("td", grade(a)),
+        h("td", stagePick(a)),
+        h("td", a.status !== "wish" ? date(a.applied) : a.next ? a.next : left.length ? left.join(", ") : h("b.good", "Ready to send")),
+        h("td", a.status === "wish" ? due(first(a)) : a.next || ""));
+    })));
+}
+
+function board(rows) {
+  const drop = (status) => ({
+    ondragover: (e) => (e.preventDefault(), e.currentTarget.classList.add("over")), ondragleave: (e) => e.currentTarget.classList.remove("over"),
+    ondrop: (e) => { e.preventDefault(); e.currentTarget.classList.remove("over"); const a = S.d.byId[e.dataTransfer.getData("text/plain")]; if (a) setStage(a, status); },
+  });
+  return h("div.board", ["wish", "applied", "oa", "interview", "offer", "rejected"].map((s) => {
+    const col = rows.filter((a) => a.status === s);
+    return h("section", drop(s), h("h2", stageName(s), h("b", col.length)), h("ul", col.map((a) => h("li", { draggable: "true", ondragstart: (e) => e.dataTransfer.setData("text/plain", a.id) },
+      h("a", { href: `#/app/${a.id}`, draggable: "false" }, h("b", a.company), h("span", a.role)), s === "wish" ? due(first(a)) : a.applied && h("small", date(a.applied))))));
+  }));
+}

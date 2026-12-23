@@ -1,0 +1,26 @@
+#!/bin/sh
+# Stops a commit that would publish personal data. Switched on by the app at its first start,
+# or by hand with: git config core.hooksPath .githooks
+
+# Names first: this part works even without Python.
+bad=$(git -c core.quotepath=off diff --cached --name-only --diff-filter=ACMR | grep -iE '(^|/)private/|\.(pdf|docx?|odt|rtf|tex|csv|tsv|xlsx?|ods|eml|msg|ics|vcf|zip|db|sqlite3?|log|pem|key|p12|pfx|env)$')
+if [ -n "$bad" ]; then
+  echo "Commit stopped. These files may hold personal data:"
+  echo "$bad"
+  echo "Take one out with: git restore --staged <file>"
+  exit 1
+fi
+
+# Then the content, with your own details from private/profile.json.
+for py in "py -3" python3 python; do
+  if $py -c "import sys; sys.exit(sys.version_info < (3, 8))" >/dev/null 2>&1; then
+    exec $py -m app guard --staged
+  fi
+done
+for home in "$HOME/anaconda3" "$HOME/miniconda3" "$HOME/miniforge3" "/c/ProgramData/anaconda3" "/c/ProgramData/miniconda3"; do
+  if [ -x "$home/python.exe" ]; then
+    exec "$home/python.exe" -m app guard --staged
+  fi
+done
+echo "Python was not found, so only the file names were checked."
+exit 0
