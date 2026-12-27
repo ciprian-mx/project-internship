@@ -1,7 +1,7 @@
 // The first start: from a CV to the first search in five steps. What you enter stays in this window until the end of step four.
 import { S, again, button, dialog, field, fill, h, load, merge, post, tabs, toast, upload } from "./core.js";
 import { chooseFile, dropZone, progress } from "./parts.js";
-import { connect } from "./assistant.js";
+import { connect } from "./connect.js";
 import { abilities, contact, studies } from "./profile.js";
 import { criteria } from "./wishes.js";
 

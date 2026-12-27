@@ -1,7 +1,8 @@
 // Applications: everything you want to apply to or have applied to, as a list or a board.
 import { S, button, choice, date, due, grade, h, head, kept, sorter, tabs } from "./core.js";
-import { missing } from "./today.js";
 import { newApplication, setStage, stageName, stagePick } from "./parts.js";
+import { isBusy, prepareMany, WRITES } from "./assistant.js";
+import { connected, who } from "./connect.js";
 
 const F = { tab: "wish", text: "", ...JSON.parse(sessionStorage.getItem("applications") || "{}") };
 const TABS = [
@@ -34,23 +35,30 @@ export function render() {
   const sorted = (rows) => rows.filter(match).sort(ORDER[sort.value]);
   const rows = sorted(inTab(TABS.find((t) => t[0] === F.tab)));
   return h("div",
-    head("Applications", "", choice("Look", [["list", "List"], ["board", "Board"]], look, (v) => (kept.set("applications-look", v), redraw())), button("Add an application", () => newApplication(), "primary")),
+    head("Applications", S.d.unprepared.length > 1 && !S.d.demo && [`${S.d.unprepared.length} of them have no letter yet. `, h("button.link", { type: "button", onclick: prepareMany }, `Leave them to ${who()}`)],
+      choice("Look", [["list", "List"], ["board", "Board"]], look, (v) => (kept.set("applications-look", v), redraw())), button("Add an application", () => newApplication(), "primary")),
     look === "list" && tabs("Stage", TABS.map((t) => [t[0], t[1], inTab(t).length]).filter((t) => t[2] || t[0] === F.tab), F.tab, (v) => ((F.tab = v), redraw())),
     h("div.leaf",
       h("div.filters", h("input", { type: "search", value: F.text, placeholder: "Filter by company, role, place or note", "aria-label": "Filter", oninput: (e) => { F.text = e.target.value; redraw(); } }), sort.el),
       look === "board" ? board(sorted(S.d.apps)) : rows.length ? table(rows) : h("p.empty", F.text ? "Nothing fits this filter." : ["Nothing here yet. Save a posting from ", h("a", { href: "#/find" }, "Find"), ", or add one with its link."])));
 }
 
+/** What stands between an application and sending it. */
+function state(a) {
+  const r = S.d.requests.find((x) => x.app === a.id && WRITES.includes(x.kind) && isBusy(x));
+  if (r) return r.status === "working" ? h("span.busy", `${connected()} is on it`) : h("span.soft", `${connected()} does it soon`);
+  return a.next || (a.left.length ? a.left.join(", ") : h("b.good", "Ready to send"));
+}
+
 function table(rows) {
   const wish = F.tab === "wish";
-  return h("table.apps", h("thead", h("tr", ["Company", "Fit", "Stage", wish ? "Still missing" : "Sent", wish ? "Due" : "Next"].map((t) => h("th", { scope: "col" }, t)))),
+  return h("table.apps", h("thead", h("tr", ["Company", "Fit", "Stage", wish ? "Left for you" : "Sent", wish ? "Due" : "Next"].map((t) => h("th", { scope: "col" }, t)))),
     h("tbody", rows.map((a) => {
-      const left = missing(a);
       return h("tr", { onclick: (e) => !e.target.closest("a, select, button") && (location.hash = `#/app/${a.id}`) },
         h("td", h("a", { href: `#/app/${a.id}` }, a.company), h("span", a.role), h("small", a.location)),
         h("td", grade(a)),
         h("td", stagePick(a)),
-        h("td", a.status !== "wish" ? date(a.applied) : a.next ? a.next : left.length ? left.join(", ") : h("b.good", "Ready to send")),
+        h("td", a.status !== "wish" ? date(a.applied) : state(a)),
         h("td", a.status === "wish" ? due(first(a)) : a.next || ""));
     })));
 }

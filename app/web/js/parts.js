@@ -1,5 +1,5 @@
 // Pieces that several pages use.
-import { S, act, button, clock, dialog, field, h, load, plural, post, small, toast } from "./core.js";
+import { PASTE, S, act, button, clock, copyNow, dialog, field, get, h, kept, load, onData, plural, post, small, toast } from "./core.js";
 
 // ---------------------------------------------------------------- tasks
 export async function setDone(id, done) {
@@ -44,8 +44,7 @@ export async function setStage(a, status) {
 export function markSent(a, after) {
   const day = field("Sent on", S.d.today, null, { type: "date" });
   const remind = h("input", { type: "checkbox", checked: true });
-  const gaps = a.gaps > 0 && h("p.bad", `The letter still has ${plural(a.gaps, "gap")}.`);
-  dialog(`${a.company}: sent`, [gaps, day, h("label.check", remind, "Remind me to follow up after two weeks")], (close) => [button("Cancel", close), button("Mark as sent", async () => {
+  dialog(`${a.company}: sent`, [a.left.length > 0 && h("p.bad", `This was still open: ${a.left.join(", ")}.`), day, h("label.check", remind, "Remind me to follow up after two weeks")], (close) => [button("Cancel", close), button("Mark as sent", async () => {
     const r = await act("sent", { id: a.id, date: day.querySelector("input").value, remind: remind.checked });
     if (!r) return;
     close();
@@ -58,12 +57,49 @@ export function markSent(a, after) {
   }, "sent")]);
 }
 
-/** A new application. With the link the app looks up company, role, place and deadline by itself. */
-export function newApplication({ url = "", title = "" } = {}) {
-  let text = "";
-  const f = { url: field("Link to the posting", url, null, { type: "url", placeholder: "https://" }), company: field("Company", "", null, { required: true }), role: field("Role", title.slice(0, 120)), location: field("Place", ""),
+// ---------------------------------------------------------------- opening the form
+const opened = new Set(JSON.parse(sessionStorage.getItem("opened") || "[]")), packs = {}; // application id -> what the bookmark needs, as text, or the promise of it
+onData(() => Object.keys(packs).forEach((k) => delete packs[k]));
+/** Whether you opened the form of this application a moment ago. */
+export const isOpened = (a) => opened.has(a.id);
+const pack = (a) => (packs[a.id] = packs[a.id] || get("/api/package?id=" + encodeURIComponent(a.id)).then((p) => (packs[a.id] = JSON.stringify(p))));
+const point = (a) => () => void Promise.resolve(pack(a)).catch(() => delete packs[a.id]); // so that it is ready when you press
+
+function isCopied(a, ok) {
+  opened.add(a.id), sessionStorage.setItem("opened", JSON.stringify([...opened]));
+  if (!ok) toast("The browser did not allow copying your answers for the bookmark. Copy them one by one from the sheet.", { bad: true });
+  else toast(kept.get("bookmark") ? `Your answers are copied. In the form, press “Internship app” in your bookmarks bar, then ${PASTE}.` : "Your answers are copied. The bookmark “Internship app” puts them into the form.");
+  setTimeout(() => window.dispatchEvent(new Event("redraw")), 200);
+}
+/** Runs with the answers of an application, at once when they are here already. */
+const withPack = (a, e, run) => {
+  const p = pack(a);
+  if (typeof p === "string") return run(p);
+  e.preventDefault();
+  p.then((text) => run(text, true), (x) => (delete packs[a.id], toast(x.message, { bad: true })));
+};
+/** Opens the form in another tab. Your answers, the letter and the files are copied first, for the bookmark that fills in the form. */
+export const formButton = (a, text, kind = "") => h("a.btn", { class: kind, href: a.form_url, target: "_blank", rel: "noreferrer", onpointerenter: point(a), onfocus: point(a),
+  onclick: (e) => withPack(a, e, (p, later) => { const ok = copyNow(p); if (later) window.open(a.form_url, "_blank", "noopener,noreferrer"); isCopied(a, ok); }) }, text);
+/** Copies the answers once more, for a form that is open already. */
+export const packButton = (a, text, kind = "") => button(text, (e) => withPack(a, e, (p) => isCopied(a, copyNow(p))), kind, { onpointerenter: point(a), onfocus: point(a) });
+
+// ---------------------------------------------------------------- adding one
+/** What the title of a page says about its posting, such as "Acme hiring ML Intern in Berlin | LinkedIn", "ML Intern at Acme" or "ML Intern | Acme". The bookmark may have found it out already. */
+function guess(title) {
+  if (title.startsWith("{")) {
+    try { return JSON.parse(title); } catch { return {}; }
+  }
+  const t = title.replace(/^\(\d+\)\s*/, "").replace(/^Job Application for /, "").trim(), list = t.match(/^(.+?) hiring (.+?)(?: in (.+?))? \| LinkedIn$/);
+  const parts = t.split(/\s+[|–—·-]\s+/), at = parts[0].match(/^(.+?) (?:at|@|bei|chez) (.+)$/), site = /\b(?:careers?|jobs?|karriere|stellen\w*|linkedin|indeed|glassdoor|stepstone|xing|handshake|workday|apply|hiring)\b/i;
+  return list ? { company: list[1], role: list[2], location: list[3] || "" } : at ? { role: at[1], company: at[2] } : { role: parts[0], company: parts[1] && !site.test(parts[1]) ? parts[1] : "" };
+}
+
+/** A new application. With the link the app looks up company, role, place and deadline by itself. The bookmark can bring the text of the page along. */
+export function newApplication({ url = "", title = "", text = "" } = {}) {
+  const g = guess(title), f = { url: field("Link to the posting", url, null, { type: "url", placeholder: "https://" }), company: field("Company", String(g.company || "").slice(0, 120), null, { required: true }), role: field("Role", String(g.role || "").slice(0, 120)), location: field("Place", String(g.location || "").slice(0, 120)),
     deadline: field("Deadline", "", null, { type: "date" }), status: field("Stage", "wish", null, { options: S.d.statuses }) };
-  const input = (k) => f[k].querySelector("input, select"), said = h("p.soft", { role: "status" }, "The app can read most postings and fill in the rest.");
+  const input = (k) => f[k].querySelector("input, select"), said = h("p.soft", { role: "status" }, text ? "The text of the posting came along. Check the company and the role, then add it." : "The app can read most postings and fill in the rest.");
   const read = button("Read the link", async () => {
     read.disabled = true, said.textContent = "Reading the posting";
     try {
@@ -82,7 +118,7 @@ export function newApplication({ url = "", title = "" } = {}) {
     const a = await act("app_new", { fields, text });
     if (a) close(), (location.hash = `#/app/${a.id}`);
   }, "primary")]);
-  (url ? read : input("url")).focus();
+  (text ? input(g.company ? "role" : "company") : url ? read : input("url")).focus();
 }
 
 export async function removeApplication(a) {

@@ -13,6 +13,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -33,10 +34,10 @@ from .util import read_text
 WINDOWS = sys.platform.startswith("win")
 SECONDS = 420  # a careful letter can take a few minutes
 PROVIDERS = {
-    "codex": {"name": "ChatGPT", "how": "program", "about": "Uses your ChatGPT plan through Codex, OpenAI's program.", "program": "codex", "get": "https://developers.openai.com/codex/cli", "login": "codex login"},
+    "codex": {"name": "ChatGPT", "how": "program", "about": "Uses your ChatGPT plan through Codex, OpenAI's program.", "program": "codex", "get": "https://developers.openai.com/codex/cli", "login": ["login"], "status": ["login", "status"]},
     "antigravity": {"name": "Antigravity", "how": "program", "about": "Uses your Google account through agy, the command line of Antigravity.", "program": "agy",
-                    "get": "https://antigravity.google/docs/cli/install", "login": "agy"},
-    "claude_code": {"name": "Claude", "how": "program", "about": "Uses your Claude plan through Claude Code.", "program": "claude", "get": "https://code.claude.com/docs/en/setup", "login": "claude",
+                    "get": "https://antigravity.google/docs/cli/install", "login": ["login"], "status": ["login", "--status"]},
+    "claude_code": {"name": "Claude", "how": "program", "about": "Uses your Claude plan through Claude Code.", "program": "claude", "get": "https://code.claude.com/docs/en/setup", "login": ["auth", "login"], "status": ["auth", "status"],
                     "models": ["opus", "sonnet", "haiku"]},
     "openai": {"name": "OpenAI", "how": "key", "about": "The models behind ChatGPT, paid by use.", "base": "https://api.openai.com/v1", "get": "https://platform.openai.com/api-keys", "env": "OPENAI_API_KEY",
                "model": "gpt-6.2-sol"},
@@ -54,8 +55,18 @@ MODEL_NAME = re.compile(r"^[A-Za-z0-9~][\w.:/@+\- ()]{0,119}$")
 NOT_FOR_TEXT = re.compile(r"image|audio|tts|speech|whisper|transcri|translat|realtime|live|embed|moderation|dall-e|sora|veo|imagen|lyria|video|computer-use|robotics|rerank|guard|aqa|cyber|babbage|davinci|instruct", re.I)
 
 
+LIMIT = re.compile(r"(?:usage|rate|session|weekly|daily|spend\w*|message|request) limit|limit (?:reached|exceeded)|(?:hit|reached) your [\w ,-]{0,40}limit|out of (?:credits?|usage|quota)|quota|too many requests|credit balance", re.I)
+
+
 class Problem(StoreError):
     """What went wrong with the model, in a sentence that says what to do."""
+
+    def __init__(self, text, sign_in=False, stops=None):
+        """sign_in: the person has to sign in first. stops: the next question would fail in the same way. limit: that ends by itself."""
+        text = str(text).strip()
+        super().__init__(text if text.endswith((".", "!", "?", "”")) else text + ".")
+        self.sign_in, self.limit = sign_in, bool(LIMIT.search(text)) and not sign_in
+        self.stops = bool(sign_in or self.limit if stops is None else stops)
 
 
 # ---------------------------------------------------------------- what you chose
@@ -274,13 +285,13 @@ def _claude_code(exe, model, question, folder):
 
 
 SIGNED_OUT = re.compile(r"not (?:logged|signed) in|authentication required|please (?:run|sign|log)|/login|codex login|log ?in (?:again|required|to)|unauthori[sz]ed|\b401\b|invalid (?:api key|authentication)|token (?:has )?expired|oauth", re.I)
-OLD = re.compile(r"unexpected argument|unknown (?:option|argument|flag|shorthand)|unrecognized (?:option|argument|flag)|flag provided but not defined", re.I)
+OLD = re.compile(r"unexpected argument|unknown (?:option|argument|flag|shorthand|command)|unrecognized (?:option|argument|flag|subcommand)|flag provided but not defined", re.I)
 
 
 def _by_program(choice, question, seconds, stop):
     p, exe = PROVIDERS[choice["provider"]], program(choice["provider"])
     if not exe:
-        raise Problem("The program “%s” is not installed on this computer. Install it, sign in, and try again: %s" % (p["program"], p["get"]))
+        raise Problem("The program “%s” is not installed on this computer. Install it, sign in, and try again: %s" % (p["program"], p["get"]), stops=True)
     folder = Path(tempfile.mkdtemp(prefix="internship-question-"))
     try:
         (folder / "work").mkdir()
@@ -295,12 +306,12 @@ def _by_program(choice, question, seconds, stop):
             text = answer(out)
         except Problem as e:
             if SIGNED_OUT.search(str(e)):
-                raise Problem(_sign_in(p))
+                raise Problem(_sign_in(p), sign_in=True)
             raise
         if text.strip() and not code:
             return text
         if SIGNED_OUT.search(said):
-            raise Problem(_sign_in(p))
+            raise Problem(_sign_in(p), sign_in=True)
         lines = [x.strip() for x in said.splitlines() if x.strip()]
         raise Problem("%s gave no answer. %s" % (p["name"], _short(lines[-1]) if lines else "Open it once in a terminal to see why."))
     except OSError as e:
@@ -309,8 +320,76 @@ def _by_program(choice, question, seconds, stop):
         shutil.rmtree(str(folder), ignore_errors=True)
 
 
+def login_command(provider):
+    p = PROVIDERS[provider]
+    return " ".join([p["program"]] + p["login"])
+
+
 def _sign_in(p):
-    return "You are not signed in to %s. Open a terminal, run “%s”, sign in, and try again." % (p["name"], p["login"])
+    return "You are not signed in to %s. Sign in and try again: the button is in the settings, or run “%s” in a terminal." % (p["name"], " ".join([p["program"]] + p["login"]))
+
+
+def signed_in(provider):
+    """True or False as the program itself says, None when it does not say. It opens nothing and reads no files of the program."""
+    exe = program(provider)
+    if not exe:
+        return False
+    how = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {}
+    try:
+        r = subprocess.run([exe] + PROVIDERS[provider]["status"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_environment(), cwd=tempfile.gettempdir(), timeout=25, **how)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return None if r.returncode and OLD.search(r.stdout.decode("utf-8", "replace")) else r.returncode == 0
+
+
+def open_terminal(cmd, folder=None, title="Internship app"):
+    """Runs a command in a new terminal window that you can see and answer. False when this computer has no terminal that the app knows."""
+    folder, env = str(folder or Path.home()), dict(_environment(), **{"NO_COLOR": os.environ.get("NO_COLOR", "")})
+    if not env["NO_COLOR"]:
+        del env["NO_COLOR"]  # here a person reads what the program writes
+    if WINDOWS:
+        # cmd keeps the window open when something goes wrong, so that the message can be read
+        subprocess.Popen('cmd.exe /d /s /c "title %s & %s || pause"' % (title, subprocess.list2cmdline(cmd)), cwd=folder, env=env, creationflags=subprocess.CREATE_NEW_CONSOLE)
+        return True
+    line = "cd %s && export PATH=%s && clear && %s" % (shlex.quote(folder), shlex.quote(env["PATH"]), " ".join(shlex.quote(x) for x in cmd))
+    script = Path(tempfile.mkdtemp(prefix="internship-terminal-")) / "start.command"
+    script.write_text("#!/bin/sh\nrm -rf %s\n%s\n" % (shlex.quote(str(script.parent)), line), encoding="utf-8")
+    script.chmod(0o700)
+    if sys.platform == "darwin":
+        subprocess.Popen(["open", "-a", "Terminal", str(script)])
+        return True
+    for name, before in (("x-terminal-emulator", ["-e"]), ("gnome-terminal", ["--"]), ("konsole", ["-e"]), ("xfce4-terminal", ["-x"]), ("xterm", ["-e"])):
+        if shutil.which(name):
+            subprocess.Popen([name] + before + [str(script)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            return True
+    shutil.rmtree(str(script.parent), ignore_errors=True)
+    return False
+
+
+def sign_in(provider):
+    """Opens a terminal with the program's own sign-in, which goes on in the browser. The app never sees a password or a token."""
+    if PROVIDERS.get(provider, {}).get("how") != "program":
+        raise Problem("This service works with a key, not with a sign-in.")
+    exe = program(provider)
+    if not exe:
+        raise Problem("The program “%s” is not installed on this computer yet. Install it first: %s" % (PROVIDERS[provider]["program"], PROVIDERS[provider]["get"]))
+    if not open_terminal([exe] + PROVIDERS[provider]["login"], title="Sign in to %s" % PROVIDERS[provider]["name"]):
+        raise Problem("Open a terminal and run “%s”." % login_command(provider))
+
+
+# What an assistant with hands is started with when it should work in the folder of the app, together with you.
+HANDS = {"claude_code": lambda exe, text, browser: [exe] + (["--chrome"] if browser else []) + [text], "codex": lambda exe, text, browser: [exe, text], "antigravity": lambda exe, text, browser: [exe, "-i", text]}
+
+
+def start_in_folder(provider, text, folder, browser=False):
+    """Opens the assistant itself in the folder of the app, with a first task. You see everything it does and say yes or no."""
+    exe = program(provider) if provider in HANDS else ""
+    if not exe:
+        raise Problem("There is no assistant on this computer that could do this. Copy the task and give it to one that can open a folder.")
+    # the text holds the names of companies and roles from the web, so nothing may stay in it that a command line reads
+    text = re.sub(r"\s*%", " percent", re.sub(r"[\s\x00-\x1f]+", " ", text).replace('"', "'"))
+    if not open_terminal(HANDS[provider](exe, text, browser), folder, PROVIDERS[provider]["name"]):
+        raise Problem("The app found no terminal on this computer. Copy the task instead.")
 
 
 # ---------------------------------------------------------------- services and local models
@@ -354,7 +433,7 @@ def _call(choice, path, headers=None, body=None, seconds=30, stop=None):
                 time.sleep(min(30, int(asked)) if asked.isdigit() else wait[0])
                 wait.pop(0)
                 continue
-            raise Problem(_explain(e.code, said, who, choice, broke))
+            raise Problem(_explain(e.code, said, who, choice, broke), stops=bool(broke) or e.code in (401, 402, 403, 404))
         except (socket.timeout, TimeoutError):
             raise Problem("%s did not answer in time. Try again." % who)
         except (urllib.error.URLError, OSError) as e:
@@ -444,15 +523,15 @@ def ask(store, choice, question, seconds=SECONDS, stop=None, key=""):
     """The model's answer as plain text. Raises Problem with a sentence for the person. key: one that is not saved yet."""
     p = PROVIDERS.get(choice.get("provider"))
     if not p:
-        raise Problem("No model is connected. Connect one in the settings.")
+        raise Problem("No model is connected. Connect one in the settings.", stops=True)
     if p["how"] == "program":
         text = _by_program(choice, question, seconds, stop)
     else:
         key = key or key_of(store, choice["provider"])
         if p["how"] == "key" and not key:
-            raise Problem("The key for %s is missing. Enter it in the settings." % p["name"])
+            raise Problem("The key for %s is missing. Enter it in the settings." % p["name"], stops=True)
         if not choice["model"]:
-            raise Problem("Choose a model in the settings.")
+            raise Problem("Choose a model in the settings.", stops=True)
         text = {"openai": _openai, "anthropic": _anthropic, "ollama": _ollama}.get(choice["provider"], _chat)(choice, key, question, seconds, stop)
     text = re.sub(r"(?s)<think(?:ing)?>.*?</think(?:ing)?>", "", text).strip()  # some local models think aloud
     if not text:
@@ -485,6 +564,8 @@ def connect(store, choice, key=""):
     if p["how"] == "program":
         if not program(choice["provider"]):
             raise Problem("The program “%s” is not installed on this computer yet. Install it, sign in, and try again." % p["program"])
+        if signed_in(choice["provider"]) is False:
+            raise Problem(_sign_in(p), sign_in=True)
         ask(store, choice, TEST, 150)
         return {"choice": choice, "models": names(store, choice)}
     if p["how"] == "address" and not choice["base"]:
@@ -509,7 +590,14 @@ def connect(store, choice, key=""):
     return {"choice": choice, "models": models}
 
 
-_found = {"time": 0, "list": {}}
+_found, _hands = {"time": 0, "list": {}}, {"time": 0, "list": []}
+
+
+def hands():
+    """The programs on this computer that can do requests with your plan, and work in the folder of the app."""
+    if time.time() - _hands["time"] > 30:
+        _hands.update(time=time.time(), list=[k for k in PROVIDERS if k in HANDS and program(k)])
+    return list(_hands["list"])
 
 
 def look_around(fresh=False):
@@ -530,6 +618,7 @@ def look_around(fresh=False):
         for t in threads:
             t.join(1.5)
         _found.update(time=time.time(), list=out)
+        _hands["time"] = 0
     return dict(_found["list"])
 
 
@@ -554,4 +643,5 @@ def describe(store, profile):
 
 def offers():
     """The list for the settings page."""
-    return [dict({k: p[k] for k in ("name", "how", "about") + tuple(x for x in ("get", "login", "program", "base", "model") if x in p)}, id=i, env=bool(os.environ.get(p.get("env") or "-"))) for i, p in PROVIDERS.items()]
+    return [dict({k: p[k] for k in ("name", "how", "about") + tuple(x for x in ("get", "program", "base", "model") if x in p)}, id=i, env=bool(os.environ.get(p.get("env") or "-")), **({"login": login_command(i)} if p.get("login") else {}))
+            for i, p in PROVIDERS.items()]

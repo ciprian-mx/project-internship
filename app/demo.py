@@ -9,7 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import score
+from . import documents, score
 from .store import Store
 from .util import write_bytes, write_text
 
@@ -20,6 +20,19 @@ Your write-up on teaching small speech models from a large one is the reason I a
 For my third-year project I trained a keyword spotter that runs on a phone. I collected the recordings, wrote the training code in PyTorch and brought the error rate from 9% to 4% by cleaning the labels rather than by making the model larger.
 
 I also tutor first-year students in algorithms, so I am used to explaining a decision to people who will question it. [Say in one sentence what you want to learn from this team.]
+
+I can work full time from 14 June to 12 September.
+
+Ines Vale
+"""
+
+SECOND = """Dear Northlight team,
+
+Your stair climber learned its first staircase in one night of recordings. Getting that far with little data is what I would like to learn, and it is why I am applying.
+
+My third-year project had the same problem on a smaller scale. I trained a keyword spotter that runs on a phone, and there were never enough recordings. I collected more myself, cleaned the labels and brought the error rate from 9% to 4% without making the model larger.
+
+I also tutor first-year students in algorithms, so I am used to explaining a decision to people who will question it.
 
 I can work full time from 14 June to 12 September.
 
@@ -40,6 +53,37 @@ Who we look for
 - You write clear Python and have used PyTorch or JAX
 - You can work with us for 10 to 12 weeks between June and September
 """
+
+ROBOTS = """Perception Intern
+
+Our robots carry parcels up the stairs of old houses. You help them see where the next step is.
+
+What you will do
+- Train models that find steps and edges in camera pictures
+- Test them on a real robot twice a week
+
+Who we look for
+- You graduate in 2027 or later
+- You write Python or C++ and work with Linux
+- You have trained a model on data that you collected yourself
+"""
+
+ALONE = """Summer research programme
+
+Ten students spend eight weeks with one of our groups in marine acoustics.
+
+We would like to get to know you, so please write your motivation letter yourself, without ChatGPT or other AI tools.
+
+You are studying for a bachelor's degree in science or engineering.
+"""
+
+CHECKED = """## Check
+You can apply: “You are studying computer science or a related field (bachelor's or master's)”.
+- Dates: 10 to 12 weeks between June and September, and you are free for 13 weeks.
+- Right to work: you are a citizen of Spain, so you need no visa in the Netherlands.
+
+## Corrected in the second check
+- “Led a team of three” became “worked in a team of three”, as in your CV."""
 
 
 def small_pdf(lines):
@@ -100,8 +144,14 @@ def make(folder=None):
     apps = [
         dict(company="Petrel Speech", role="Machine Learning Intern", location="Rotterdam, Netherlands", url="https://example.com/petrel", region="EU", due=day(1), deadline=day(6), cv="ML.pdf", kind="startup",
              letter={"title": "Cover letter"}, fit=fit("open", "Open to bachelor's students", Level="Bachelor's or master's students", Length="10 to 12 weeks", Pay="EUR 1,400 per month"),
-             answers=[{"q": "What did you build that you are proud of?", "a": "A keyword spotter that runs on a phone without a connection. I cut its error rate from 9% to 4% by cleaning the training labels."}], notes="Mira from the robotics club worked there last summer."),
-        dict(company="Northlight Robotics", role="Perception Intern", location="Zurich, Switzerland", url="https://example.com/northlight", region="Switzerland", due=day(4), cv="ML.pdf", letter={"title": "Cover letter"}, fit=fit("open", "Your graduation date fits", Graduation="2027 or later", asks="vision")),
+             answers=[{"q": "What did you build that you are proud of?", "a": "A keyword spotter that runs on a phone without a connection. I cut its error rate from 9% to 4% by cleaning the training labels.", "by": "model", "must": True, "name": "question_1"},
+                      {"q": "Are you allowed to work in the Netherlands?", "a": "Yes", "options": ["Yes", "No"], "by": "profile", "must": True, "name": "question_2"},
+                      {"q": "Which of these have you used?", "a": "Python\nPyTorch", "options": ["Python", "PyTorch", "JAX", "Rust"], "many": True, "by": "model", "name": "question_3"},
+                      {"q": "How did you hear about us?", "a": "", "options": ["A friend", "Your website", "A job site", "An event"], "must": True, "name": "question_4"}],
+             form={"system": "Greenhouse", "letter": "yes", "yours": ["Pronouns (voluntary)", "I agree that my data is kept for a year"], "read": day(0)}, notes="Mira from the robotics club worked there last summer."),
+        dict(company="Northlight Robotics", role="Perception Intern", location="Zurich, Switzerland", url="https://example.com/northlight", region="Switzerland", due=day(4), cv="ML.pdf", letter={"title": "Cover letter"}, fit=fit("open", "Your graduation date fits", Graduation="2027 or later", asks="vision"),
+             answers=[{"q": "When can you start?", "a": day(173), "date": True, "by": "profile", "must": True, "name": "start"}, {"q": "Which of our robots would you work on, and why?", "a": "The stair climber. It learns from few recordings, and that was the hard part of my keyword spotter too.", "by": "model", "must": True, "name": "why"}],
+             form={"system": "Lever", "letter": "yes", "yours": [], "read": day(0)}),
         dict(company="Quillwork", role="Software Engineering Intern", location="Berlin, Germany", url="https://example.com/quillwork", region="EU", due=day(9), letter={"title": "Cover letter"}, fit=fit("check", "The posting does not say which students can apply", asks="web")),
         dict(company="Harbour Institute", role="Summer research programme", location="Copenhagen, Denmark", url="https://example.com/harbour", region="EU", deadline=day(31), cv="ML.pdf", kind="research", letter={"title": "Motivation letter"}),
         dict(company="Fathom Grid", role="Backend Intern", location="Remote, Europe", region="Remote", status="oa", applied=day(-12), due=day(2), next="Online test, 90 minutes"),
@@ -113,9 +163,11 @@ def make(folder=None):
     ]
     ids = [store.create_app(a)["id"] for a in apps]
     store.save_letter(ids[0], LETTER)
-    store.save_letter(ids[1], LETTER.replace("Petrel", "Northlight").replace("[name the one result from the article that surprised you]", "that your robot learned a staircase in a night").replace(
-        " [Say in one sentence what you want to learn from this team.]", ""))
-    write_text(store.app_dir(ids[0]) / "posting.txt", "https://example.com/petrel\n\n" + POSTING)
+    store.save_letter(ids[1], SECOND)
+    for i, text in ((0, POSTING), (1, ROBOTS), (3, ALONE)):
+        write_text(store.app_dir(ids[i]) / "posting.txt", "%s\n\n%s" % (apps[i]["url"], text))
+    for i in ids:
+        documents.refresh_cv(store, store.app(i), store.profile())
     store.save_task({"title": "Ask Professor Marin for a recommendation letter", "due": day(3), "app": ids[3]})
     store.save_task({"title": "Follow up with Lumen Atlas if there is no answer", "due": day(5), "app": ids[8], "kind": "follow-up"})
     names = [("Gannet Systems", "Machine Learning Intern", "Amsterdam, Netherlands", "EU", 91, "startup", "YC W24", fit("open", "Open to bachelor's students", "Your graduation date fits", Level="Bachelor's or master's students", Dates="June to September", Pay="EUR 2,000 per month")),
@@ -128,8 +180,8 @@ def make(folder=None):
              ("Halyard", "NLP Intern", "Paris, France", "EU", 86, "startup", "", fit("closed", "Takes 6 months; you are free for 13 weeks", Length="6 months"))]
     store.add_matches({"demo%02d" % i: dict(company=c, title=t, location=l, region=r, score=s, kind=k, tag=tag, fit=f or {}, url="https://example.com/%d" % i, posted=day(-3 - i), source="Demo",
                                             why=[], state="closed" if f and f["verdict"] == "closed" else "new", found=day(0)) for i, (c, t, l, r, s, k, tag, f) in enumerate(names)})
-    store.add_request("cv", ids[2], "Put the library booking system first")
-    done = store.add_request("letter", ids[0], "Make it shorter")
-    store.close_request(done["id"], "Cut it to 120 words and left two gaps for you.")
+    store.add_request("interview", ids[5], "They build a compiler for Rust, and I have only written C++")
+    done = store.add_request("prepare", ids[0])
+    store.close_request(done["id"], "The letter is built around your keyword spotter. Two gaps only you can fill: what surprised you in their article, and what you want to learn there.", result=CHECKED, changed=["letter", "answers", "cv"])
     store.set_state(last_search=day(0) + "T08:12:00", searches=[{"time": day(0) + "T08:12:00", "new": 6, "closed": 1, "missed": [], "checked": 7, "gone": 0, "startups": 2, "scanned": 9120, "seconds": 41}])
     return root

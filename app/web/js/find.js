@@ -1,7 +1,9 @@
 // Find: go through what the search found. Left the list, right everything about one posting.
 import { S, VERDICT, act, again, ago, button, clock, date, dialog, facts, fill, fitParts, get, grade, h, head, link, load, named, reasons, select, sorter, tabs, toast, verdict } from "./core.js";
 import { progress, sameCompany, searchButton } from "./parts.js";
-import { ask, connected, request } from "./assistant.js";
+import { ask, leave, request } from "./assistant.js";
+import { explain } from "./bookmark.js";
+import { connected, who } from "./connect.js";
 import { changeWishes, wishText } from "./wishes.js";
 
 const F = { tab: "open", region: "", kind: "", text: "", more: false, ...JSON.parse(sessionStorage.getItem("find") || "{}") };
@@ -144,7 +146,7 @@ function detail(m) {
     ...(m.kind === "research" ? [h("ul.why", (m.why || []).map((w) => h("li", w)))] : reasons(m)), ...(m.state === "new" && m.kind !== "research" && !read ? pasteBox(m) : []),
     fitParts(m), facts(m), read && m.state !== "gone" && fullText(m),
     asked.length > 0 && h("ul.requests", asked.map((r) => request(r, { bare: true }))),
-    read && h("p.soft", `${m.fit.pasted ? "Checked from the text you gave" : "The app read this posting"} on ${date(m.fit.checked)}. It can be wrong, so read it yourself before you apply.`, " ", !asked.length && h("button.link", { type: "button", onclick: () => ask("check", { match: m }) }, connected() ? `Ask ${connected()} for a second opinion` : "Get a second opinion")),
+    read && h("p.soft", `${m.fit.pasted ? "Checked from the text you gave" : "The app read this posting"} on ${date(m.fit.checked)}. It can be wrong, so read it yourself before you apply.`, " ", !asked.length && h("button.link", { type: "button", onclick: () => leave("check", { match: m }) }, `Ask ${who()} for a second opinion`)),
   ];
 }
 
@@ -156,7 +158,8 @@ const after = (id) => {
 async function save(m) {
   after(m.id);
   const a = await act("match_save", { id: m.id });
-  if (a) toast(`${m.company} is in your applications.`, { action: () => (location.hash = `#/app/${a.id}`), label: "Open it" });
+  const by = S.d.requests.some((r) => a && r.app === a.id && r.kind === "prepare" && r.by === "model" && r.status !== "cancelled") && connected();
+  if (a) toast(by ? `${by} prepares ${m.company}.` : `${m.company} is in your applications.`, { action: () => (location.hash = `#/app/${a.id}`), label: "Open it" });
 }
 
 async function dismiss(m) {
@@ -190,8 +193,6 @@ function otherSites() {
       h("ul.sites", S.d.sites.filter(fits).map((site) => h("li", link(url(site), site.name), h("span", site.about))))]);
   };
   paint();
-  const save = h("a.btn", { href: `javascript:void open('${location.origin}/#/add/'+encodeURIComponent(location.href)+'/'+encodeURIComponent(document.title))`, onclick: (e) => (e.preventDefault(), toast("Do not press it here. Drag it into the bookmarks bar of your browser.")) }, "Save this posting");
-  dialog("Other job sites", [h("p.soft", "The app cannot read these sites, so it opens their search with your words filled in."), box,
-    h("div.aside", h("p", "When you find something there, bring it here with one click: drag this button into your bookmarks bar, and press it on the page of the posting. "), save)], (close) => [button("Close", close)], "broad");
+  dialog("Other job sites", [h("p.soft", "The app cannot read these sites, so it opens their search with your words filled in."), box, h("div.aside", h("h3", "Found something there? Bring it here with one press"), explain())], (close) => [button("Close", close)], "broad");
 }
 const EUROPE = new Set("Germany France Netherlands Ireland Spain Italy Poland Belgium Austria Denmark Sweden Finland Portugal Czechia Slovakia Slovenia Croatia Estonia Latvia Lithuania Luxembourg Greece Hungary Bulgaria Cyprus Malta Romania Norway Iceland DACH Benelux Nordics Baltics".split(" "));

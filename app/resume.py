@@ -504,6 +504,9 @@ BY_DEGREE = [
 ]
 
 
+COMMON_JOB = re.compile(r"\b(?:student|teaching|lab\w*|library|\w*graduate|course) assistant\b|(?<=research) assistant\b|\b(?:university|college|campus) library\b", re.I)  # many students have these jobs, so they say little about a field
+
+
 def suggested_roles(degree, titles=()):
     """{field: 1-3}: what people with this degree usually look for, and what you have worked in before."""
     low, out = fold(degree or ""), {}
@@ -514,7 +517,7 @@ def suggested_roles(degree, titles=()):
             if len(out) >= 6:
                 break
     for t in titles:
-        for _, name in fields.kinds(t, {})[:1]:
+        for _, name in fields.kinds(COMMON_JOB.sub(" ", t), {})[:1]:
             key = next(k for k, n in fields.NAMES.items() if n == name)
             out[key] = max(out.get(key, 0), 2)
     best = sorted(out, key=lambda k: -out[k])[:4]  # with more fields the first search would be vague

@@ -2,6 +2,7 @@
 import http.server
 import json
 import os
+import shutil
 import stat
 import sys
 import threading
@@ -219,6 +220,44 @@ class Programs(WithStore):
         self.assertIn("gpt-6", seen["args"])
         self.assertFalse(Path(seen["where"]).exists())  # nothing of the question stays behind
 
+    def test_whether_you_are_signed_in(self):
+        for code, says in (("print(json.dumps({'loggedIn': True}))", True), ("print('Not logged in'); sys.exit(1)", False), ("print(\"error: unknown command 'auth'\"); sys.exit(1)", None)):
+            self.install("claude_code", "seen(args=args)\n" + code)
+            self.assertEqual(models.signed_in("claude_code"), says, code)
+        self.assertEqual(self.seen()["args"], ["auth", "status"])
+        self.assertEqual(models.signed_in("codex"), False)  # it is not installed
+
+    def test_connecting_without_a_sign_in_asks_nothing(self):
+        c = self.install("claude_code", "seen(args=args)\nsys.exit(1)")
+        with self.assertRaises(models.Problem) as e:
+            models.connect(self.store, c, "")
+        self.assertEqual((e.exception.sign_in, self.seen()["args"]), (True, ["auth", "status"]))
+
+    def test_what_stops_every_request(self):
+        for text, stops in (("You've hit your usage limit. It resets at 9 pm.", True), ("Your credit balance is too low", True), ("429 Too Many Requests", True), ("The answer was empty.", False)):
+            self.assertEqual(models.Problem(text).stops, stops, text)
+        self.assertTrue(models.Problem("Sign in.", sign_in=True).stops)
+
+    def test_a_terminal_of_its_own(self):
+        cmd, folder = ["/opt/my tools/claude", "auth", "login", "it's & that"], Path(self.root)
+        with mock.patch.object(models.subprocess, "Popen") as started, mock.patch.object(models, "WINDOWS", True), mock.patch.object(models.subprocess, "CREATE_NEW_CONSOLE", 16, create=True), \
+                mock.patch.object(models, "_search_path", return_value=""):  # it asks the registry, which only Windows has
+            self.assertTrue(models.open_terminal(cmd, folder, "Sign in"))
+        self.assertEqual((started.call_args[0][0], started.call_args[1]["cwd"], started.call_args[1]["creationflags"]), ('cmd.exe /d /s /c "title Sign in & "/opt/my tools/claude" auth login "it\'s & that" || pause"', str(folder), 16))
+        with mock.patch.object(models.subprocess, "Popen") as started, mock.patch.object(models, "WINDOWS", False), mock.patch.object(models.sys, "platform", "darwin"):
+            self.assertTrue(models.open_terminal(cmd, folder))
+        said = started.call_args[0][0]
+        script = Path(said[-1]).read_text(encoding="utf-8")
+        shutil.rmtree(str(Path(said[-1]).parent))
+        self.assertEqual(said[:3], ["open", "-a", "Terminal"])
+        self.assertIn("""'/opt/my tools/claude' auth login 'it'"'"'s & that'""", script)
+        with mock.patch.object(models.subprocess, "Popen") as started, mock.patch.object(models, "WINDOWS", False), mock.patch.object(models.sys, "platform", "linux"), mock.patch.object(models.shutil, "which", lambda name: name if name == "konsole" else None):
+            self.assertTrue(models.open_terminal(cmd, folder))
+        shutil.rmtree(str(Path(started.call_args[0][0][-1]).parent))
+        self.assertEqual(started.call_args[0][0][:2], ["konsole", "-e"])
+        with mock.patch.object(models, "WINDOWS", False), mock.patch.object(models.sys, "platform", "linux"), mock.patch.object(models.shutil, "which", return_value=None):
+            self.assertFalse(models.open_terminal(cmd, folder))  # then the page shows the command
+
     def test_antigravity(self):
         c = self.install("antigravity", "q = json.loads(asked)['message']['content']\nprint(json.dumps({'event': 'step'}))\nprint(json.dumps({'event': 'result', 'result': {'status': 'SUCCESS', 'response': 'You asked: ' + q}}))")
         self.assertEqual(models.ask(self.store, c, "One\nTwo"), "You asked: One\nTwo")
@@ -238,7 +277,7 @@ class Programs(WithStore):
 
     def test_not_signed_in(self):
         c = self.install("claude_code", "print(json.dumps({'is_error': True, 'result': 'Not logged in · Please run /login'}))\nsys.exit(1)")
-        with self.assertRaisesRegex(models.Problem, "not signed in to Claude.*run “claude”"):
+        with self.assertRaisesRegex(models.Problem, "not signed in to Claude.*run “claude auth login”"):
             models.ask(self.store, c, "Hi")
         c = self.install("codex", "sys.exit(print('401 Unauthorized', file=sys.stderr) or 1)")
         with self.assertRaisesRegex(models.Problem, "run “codex login”"):

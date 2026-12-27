@@ -151,32 +151,49 @@ export const clock = (stamp) => (stamp ? `${when(stamp)} at ${stamp.slice(11, 16
 
 // ---------------------------------------------------------------- gaps: [what only you can write]
 export const GAP = /\[(?!\s*\])(?=[^[\]]*\s|[^[\]]{12,})[^[\]\n]{3,400}\](?!\()/g;
-export function marked(text) {
+/** The places in a text that need you: its gaps, and the words that the app found in none of your sources. */
+export function spots(text, words = []) {
+  const out = [...text.matchAll(GAP)].map((m) => ({ at: m.index, text: m[0], gap: true }));
+  for (const w of words) for (let i = text.indexOf(w); i >= 0; i = text.indexOf(w, i + w.length)) if (!/\w/.test(text[i - 1] || "") && !/\w/.test(text[i + w.length] || "")) out.push({ at: i, text: w });
+  return out.sort((x, y) => x.at - y.at).filter((x, i, all) => !i || x.at >= all[i - 1].at + all[i - 1].text.length);
+}
+export function marked(text, words) {
   const out = [];
   let last = 0;
-  for (const m of (text || "").matchAll(GAP)) {
-    out.push(text.slice(last, m.index), h("mark", m[0]));
-    last = m.index + m[0].length;
+  for (const s of spots(text || "", words)) {
+    out.push(text.slice(last, s.at), h("mark", s.text));
+    last = s.at + s.text.length;
   }
   out.push((text || "").slice(last));
   return out;
 }
 
 // ---------------------------------------------------------------- copying
+const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+/** The keys for pasting, as they are called on this computer. */
+export const PASTE = mac ? "⌘V" : "Ctrl+V";
+export const BAR = mac ? "⌘ Shift B" : "Ctrl+Shift+B";
+
+/** Copies text at once, without waiting for the browser: for a press that also opens another tab. */
+export function copyNow(text, doc = document) {
+  const t = doc.createElement("textarea"), on = doc.activeElement;
+  t.value = text;
+  t.style.cssText = "position:fixed;opacity:0";
+  (doc.querySelector("dialog[open]") || doc.body).append(t); // behind an open dialog nothing can be selected
+  t.select();
+  const ok = doc.execCommand("copy");
+  t.remove();
+  if (on && on.focus) on.focus({ preventScroll: true });
+  return ok;
+}
+
 /** Copies text. el is the element that was pressed: it can be in another window (the floating sheet). */
 export async function copy(text, el, note) {
   const win = (el && el.ownerDocument.defaultView) || window;
   try {
     await win.navigator.clipboard.writeText(text);
   } catch {
-    const t = win.document.createElement("textarea");
-    t.value = text;
-    t.style.cssText = "position:fixed;opacity:0";
-    win.document.body.append(t);
-    t.select();
-    const ok = win.document.execCommand("copy");
-    t.remove();
-    if (!ok) return toast("The browser did not allow copying. Select the text and press Ctrl+C.", { bad: true });
+    if (!copyNow(text, win.document)) return toast("The browser did not allow copying. Select the text and press Ctrl+C.", { bad: true });
   }
   if (el) {
     el.classList.remove("just");

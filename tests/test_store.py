@@ -5,9 +5,11 @@ import sys
 import time
 import unittest
 import zipfile
+from pathlib import Path
+from unittest import mock
 
 from app.store import Conflict, StoreError
-from app.util import today, write_json
+from app.util import read_text, today, write_json
 from tests.helpers import WithStore
 
 
@@ -63,6 +65,21 @@ class Files(WithStore):
         with self.assertRaises(StoreError):
             self.store.save_task({"title": "x"})
         self.assertEqual(self.store.path("tasks.json").read_text(encoding="utf-8"), "{broken")
+
+    def test_a_file_that_is_being_replaced(self):
+        self.store.create_app({"company": "Acme"})
+        real, tries = Path.read_text, []
+
+        def busy(path, *args, **kw):
+            tries.append(path.name)
+            if len(tries) < 3:
+                raise PermissionError(13, "Permission denied")
+            return real(path, *args, **kw)
+        with mock.patch.object(Path, "read_text", busy):
+            self.assertEqual(self.store.app("acme")["company"], "Acme")
+        with mock.patch.object(Path, "read_text", side_effect=PermissionError(13, "Permission denied")), mock.patch("app.util.time.sleep"), self.assertRaises(PermissionError):
+            self.store.app("acme")
+        self.assertEqual((len(tries), read_text(self.store.path("nothing.md"), "none")), (3, "none"))
 
     def test_backup_and_stamp(self):
         before = self.store.stamp()

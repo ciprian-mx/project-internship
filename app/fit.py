@@ -77,7 +77,7 @@ NATIONS = {"us": "US", "u.s.": "US", "american": "US", "uk": "UK", "british": "U
            "turkish": "Turkey", "japanese": "Japan", "korean": "South Korea", "brazilian": "Brazil", "mexican": "Mexico", "european": "Europe", "eu": "EU"}
 DEADLINE = re.compile(r"(deadline|apply (by|before|until|no later than)|applications? (close|due|are open until|open until|must be (submitted|received))|closing date|"
                       r"bewerbungsfrist|bewerbungsschluss|bis zum|date limite|avant le|submit[^.\n]{0,30}\bby)", re.I)
-PAY = re.compile(r"(?:(?:\u20ac|\$|\u00a3|chf|eur|euro|gbp|usd|pln|sek|dkk)\s?\d[\d.,' ]*\d?k?|\d[\d.,' ]*\d\s?(?:\u20ac|chf|eur|euros?|gbp|usd|pln|zl|sek|dkk|\u00a3))"
+PAY = re.compile(r"(?:(?:\u20ac|\$|\u00a3|chf|eur|euro|gbp|usd|pln|sek|dkk)\s?\d[\d.,' ]*\d?k?|\d[\d.,' ]*\d\s?(?:\u20ac|chf|euros?|eur|gbp|usd|pln|zl|sek|dkk|\u00a3))"
                  r"(?:\s*(?:-|\u2013|to|bis|and)\s*(?:\u20ac|\$|\u00a3|chf|eur|pln)?\s?\d[\d.,' ]*\d?k?)?"
                  r"(?:\s*(?:gross|brut|brutto|net|before tax)\w*)?"
                  r"(?:\s*(?:/|per|a|an|pro|par|je|each)\s*(?:hour|hr|h\b|month|mo\b|week|year|annum|monat|mois|stunde|heure|day))?", re.I)

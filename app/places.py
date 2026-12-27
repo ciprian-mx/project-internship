@@ -191,6 +191,12 @@ def country_of(loc):
     return "US" if loc.strip() in US_STATES else ""  # "NY", "LA"
 
 
+def named_in(sentence):
+    """The countries that a sentence names, or the EU. The "us" in "tell us" is not the United States."""
+    low = fold(re.sub(r"\bus\b", " ", sentence or ""))
+    return [name for name, rx in _NAMED if rx.search(low)] or (["EU"] if re.search(r"\bE\.?U\b|\bEEA\b|European (?:Union|Economic Area)", sentence or "") else [])
+
+
 def is_remote(loc):
     return bool(REMOTE.search(fold(loc)))
 

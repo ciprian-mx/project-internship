@@ -35,11 +35,12 @@ TASK_KINDS = ["oa", "interview", "follow-up", "other"]
 REQUEST_KINDS = {"prepare": "Prepare the application", "letter": "Write or improve the letter", "answers": "Answer the form's questions", "cv": "Adapt my CV", "check": "Check the posting",
                  "interview": "Prepare for the interview", "fill": "Fill in the form with me", "read": "Read the postings that the app could not read", "other": "Something else"}
 APP_FIELDS = {"company", "role", "location", "url", "region", "kind", "tag", "status", "due", "deadline", "applied", "next", "notes", "mail", "source",
-              "letter", "cv", "fit", "answers", "checked", "pay", "dates", "opens"}
+              "letter", "cv", "fit", "answers", "form", "check", "checked", "pay", "dates", "opens"}
 DATES = {"due", "deadline", "applied", "opens"}
 MAX_LOG = 60
 OWN_CV = "own"  # the application has its own CV file instead of one from the library
 OWN_FILE = "own_cv.pdf"  # that file; what you upload is a copy of it under a neutral name
+OWN_TEXT = "own_cv.md"  # its text, when the app made the PDF
 KEYS = "keys.json"
 APART = ("backups", "trash", ".cache", KEYS)  # never in a backup
 LEVELS = ("bachelor", "master", "phd")
@@ -315,6 +316,12 @@ class Store:
             dst.parent.mkdir(parents=True, exist_ok=True)
             _move(src, dst)
 
+    def keep_file(self, app_id, name):
+        """Puts a copy of a file aside before something else takes its place."""
+        src = self.app_dir(app_id) / name
+        if src.is_file():
+            write_bytes(self.path("trash", "files", "%s--%s--%s" % (time.strftime("%Y%m%d-%H%M%S"), app_id, name)), src.read_bytes())
+
     def cvs(self):
         d, out = self.path("cvs"), []
         notes = self.read(os.path.join("cvs", "cvs.json"), {})
@@ -485,6 +492,12 @@ class Store:
             write_json(self.path("claude", "requests.json"), items[:200])
             return r
 
+    def take_request(self, request_id, command=False):
+        """Marks an open request as being done. None when somebody else took it a moment ago: the open app and a command can work side by side."""
+        with self.lock:
+            if any(r["id"] == request_id and r["status"] == "open" for r in self.requests()):
+                return self.mark_request(request_id, status="working", problem="", again=0, since=int(time.time()), command=command)
+
     def mark_request(self, request_id, **values):
         with self.lock:
             items = self.requests()
@@ -495,14 +508,15 @@ class Store:
                     return r
         raise StoreError("That request no longer exists.")
 
-    def forget_problems(self):
-        """The model was changed, so what the earlier one could not do says nothing any more. You decide who does these requests now."""
+    def forget_problems(self, keep=False):
+        """The model was changed, so what the earlier one could not do says nothing any more. With keep the new one does these requests, otherwise they wait for somebody."""
         with self.lock:
             items = self.requests()
             old = [r for r in items if r["status"] == "open" and r.get("problem")]
             for r in old:
                 r["problem"] = ""
-                r.pop("by", None)
+                if not keep:
+                    r.pop("by", None)
             if old:
                 write_json(self.path("claude", "requests.json"), items)
 
@@ -661,18 +675,36 @@ def clean_app(fields):
             v = str(v or "").strip()[:2000]
             if v and not re.match(r"^https?://", v):
                 raise StoreError("A link must start with https://")
-        elif k in ("letter", "fit"):
+        elif k in ("letter", "fit", "form"):
             if v is not None and not isinstance(v, dict):
                 raise StoreError("Unexpected value for %s." % k)
         elif k == "answers":
             if v is not None and not isinstance(v, list):
                 raise StoreError("Save answers from a file: python -m app questions ID FILE")
-            v = [{"q": str(x.get("q") or "")[:500], "a": str(x.get("a") or "")[:8000]} for x in v or [] if isinstance(x, dict)]
+            v = [_question(x) for x in v or [] if isinstance(x, dict)]
+        elif k == "check":  # what a draft says and none of your sources does, until you have looked at it
+            v = {p: [str(w)[:80] for w in words][:20] for p, words in v.items() if p in ("letter", "answers", "cv") and isinstance(words, list)} if isinstance(v, dict) else {}
         elif k == "checked":
             v = bool(v)
         else:
             v = str(v if v is not None else "").strip()[:8000 if k == "notes" else 600]
         out[k] = v
+    return out
+
+
+def _question(x):
+    """A question of a form with its answer, and what the form said about it: where it goes, its options, whether it must be answered."""
+    out = {"q": str(x.get("q") or "")[:500], "a": str(x.get("a") if x.get("a") is not None else "")[:8000]}
+    for k, limit in (("name", 200), ("more", 400), ("by", 20)):
+        if x.get(k):
+            out[k] = str(x[k])[:limit]
+    for k in ("must", "many", "date", "number", "self"):
+        if x.get(k):
+            out[k] = True
+    if isinstance(x.get("options"), list) and x["options"]:
+        out["options"] = [str(o)[:200] for o in x["options"]][:400]
+    if isinstance(x.get("max"), int) and x["max"] > 0:
+        out["max"] = x["max"]
     return out
 
 
@@ -750,6 +782,9 @@ def clean_profile(p):
     for k in ("skip_words", "skip_companies"):
         if k in search:
             search[k] = _list(search[k], 80, 300)
+    if isinstance(p.get("auto"), dict):
+        auto = p["auto"]
+        p["auto"] = dict({k: bool(auto[k]) for k in ("saved", "cv") if auto.get(k) is not None}, **({} if auto.get("daily") in (None, "") else {"daily": _number(auto["daily"], 0, 20, "the postings per day")}))
     if isinstance(p.get("assistant"), dict):
         from .models import clean_choice
         p["assistant"] = clean_choice(p["assistant"])

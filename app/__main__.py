@@ -9,9 +9,11 @@
     python -m app show ID             one application: facts, posting, letter, copy sheet
     python -m app new company=.. role=.. url=.. [status=applied applied=2027-01-10]
     python -m app update ID due=2027-01-10 next="Online test" status=oa --log "Test invitation came"
-    python -m app letter ID FILE      save a letter (a Markdown or text file)
-    python -m app pdf ID              make the PDF of a letter
+    python -m app prepare ID          read the posting and the form, fill in what the profile knows, choose the CV, and say what is left
+    python -m app letter ID FILE      save a letter (a Markdown or text file) and make its PDF
+    python -m app cv ID FILE          save a CV made for this application (as text, see AGENTS.md) and make its PDF
     python -m app questions ID FILE   save drafts for the questions of a form (lines that start with Q: and A:)
+    python -m app pdf ID              make the PDF of a letter again
     python -m app task "Title" [due=2027-01-10 app=ID kind=oa]
     python -m app task --done ID
     python -m app matches             new postings, the best fit first (--unread: those the app could not read)
@@ -24,7 +26,7 @@
     python -m app discover            look for startup job boards that are not known yet
     python -m app assistant           which model is connected (--test asks it something)
     python -m app work                let the connected model do the open requests
-    python -m app routine             search, do the requests, save a backup, say what is new: for a daily task
+    python -m app routine             search, pick and prepare, do the requests, save a backup, say what is new: for a daily task
     python -m app guard               check that nothing personal would be published
 
 Add --json to status, requests, list, show and matches for output that is easy to parse.
@@ -35,7 +37,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import documents, guard, score
+from . import documents, forms, guard, prepare, score
 from .store import REQUEST_KINDS, STATUS_NAMES, Store, StoreError
 from .util import today, use_clock_of
 
@@ -62,7 +64,9 @@ def overview(store):
         counts[a["status"]] = counts.get(a["status"], 0) + 1
     matches = store.matches()
     new = {k: m for k, m in matches.items() if m["state"] == "new"}
-    return {"today": today(), "due_within_7_days": sorted((x for x in due if x["due"] <= soon), key=lambda x: x["due"]), "applications": counts,
+    profile = store.profile()
+    ready = [a["id"] for a in apps if a["status"] == "wish" and (a.get("fit") or {}).get("verdict") != "closed" and not prepare.left(store, a, profile)]
+    return {"today": today(), "due_within_7_days": sorted((x for x in due if x["due"] <= soon), key=lambda x: x["due"]), "applications": counts, "ready_to_send": ready, "not_begun": prepare.unprepared(store),
             "new_matches": len(new), "you_can_apply": sum((m.get("fit") or {}).get("verdict") == "open" for m in new.values()),
             "open_requests": sum(r["status"] == "open" for r in store.requests()), "last_search": state.get("last_search") or "", "last_mail": state.get("mail") or "",
             "last_search_summary": (state.get("searches") or [None])[0]}
@@ -71,7 +75,7 @@ def overview(store):
 def full(store, app_id):
     a, profile, d = store.app(app_id), store.profile(), store.app_dir(app_id)
     return {"application": a, "folder": str(d), "files": [f["name"] for f in store.files(app_id)], "letter": store.letter(app_id)["text"], "gaps": documents.gaps(store.letter(app_id)["text"]),
-            "posting": store.posting(app_id), "cvs": [{k: c[k] for k in ("name", "label", "use")} for c in store.cvs()],
+            "posting": store.posting(app_id), "cvs": [{k: c[k] for k in ("name", "label", "use")} for c in store.cvs()], "form": forms.address(a.get("url")), "no_ai": prepare.no_ai(store, a), "left": prepare.left(store, a, profile),
             "tasks": {i: t for i, t in store.tasks().items() if t.get("app") == app_id},
             "sheet": {g["title"]: {r["label"]: r["value"] for r in g["rows"]} for g in documents.copy_sheet(profile, a, store.answers(), [])}}
 
@@ -89,6 +93,45 @@ def ranked(store, unread=False):
     return sorted(out, key=lambda x: -x["fit"])
 
 
+def questions(a):
+    """The questions of a form as an assistant needs them: with their options, and with who wrote the answer."""
+    who = {"profile": "  (from the profile)", "model": "  (a draft)"}
+    return "\n\n".join("Q: %s\nA: %s" % (forms.line(x), x["a"] + who.get(x.get("by"), "") if x["a"].strip() else "no answer yet" + (" (this question speaks to an AI: leave it to the person)" if x.get("self") else "")) for x in a.get("answers") or [])
+
+
+def read_again(store, app_id):
+    try:
+        prepare.read_posting(store, app_id)
+        return "Read the posting again."
+    except StoreError as e:
+        return str(e)
+
+
+def compare(store, app_id, part, text):
+    """Looks for the numbers and names of a draft in the sources, before it is saved. What is nowhere is noted for the person."""
+    from . import assistant
+    known = assistant.sources(store, app_id, part == "cv")
+    odd = (assistant.made_up(text, known) + assistant.strangers(text, known, part == "cv"))[:12] if known else []
+    if odd:
+        store.update_app(app_id, {"check": assistant.to_check(store.app(app_id), {part: odd})}, quiet=True)
+    return "\nNone of the sources has this: %s. Correct it. What is right all the same stays on the person's list until they confirm it." % ", ".join(odd) if odd else ""
+
+
+def print_left(x):
+    """What an application still needs, and what only the person can do."""
+    a = x["application"]
+    if a["status"] != "wish":
+        return
+    form = a.get("form") or {}
+    print("Left to do: %s" % (", ".join(x["left"]) or "nothing, it is ready to send"))
+    if x["no_ai"]:
+        print("This company asks for applications without AI: “%s” Write nothing for it, and tell the person." % x["no_ai"])
+    if form.get("read"):
+        print("Form: %s, a letter %s" % (x["form"], {"must": "is needed", "yes": "is possible", "no": "is not possible"}[form.get("letter") or "yes"]))
+    if form.get("yours"):
+        print("Only the person can do this in the form: %s" % "; ".join(form["yours"]))
+
+
 def print_full(x):
     a = x["application"]
     print("%s, %s\n%s\n%s" % (a["company"], a.get("role") or "", a.get("location") or "", a.get("url") or ""))
@@ -99,15 +142,16 @@ def print_full(x):
     if a.get("notes"):
         print("Notes: %s" % a["notes"])
     print("Folder: %s\nFiles: %s\nCV: %s" % (x["folder"], ", ".join(x["files"]) or "none", a.get("cv") or "not chosen"))
-    asked = "\n\n".join("Q: %s\nA: %s" % (q["q"], q["a"]) for q in a.get("answers") or [])
-    for title, body in (("Letter", x["letter"]), ("Questions of the form", asked), ("Posting", x["posting"])):
+    print_left(x)
+    for title, body in (("Letter", x["letter"]), ("Questions of the form", questions(a)), ("Posting", x["posting"])):
         print("\n--- %s ---\n%s" % (title, body.strip() or "none yet"))
 
 
 def print_status(x):
     print("Applications: %s" % (", ".join("%s %d" % (STATUS_NAMES[k].lower(), n) for k, n in x["applications"].items()) or "none yet"))
     print("New matches: %d, of which %d are clearly open to you" % (x["new_matches"], x["you_can_apply"]))
-    print("Open requests: %d" % x["open_requests"])
+    print("Ready to send: %s" % (", ".join(x["ready_to_send"]) or "none"))
+    print("Not begun: %d   Open requests: %d" % (len(x["not_begun"]), x["open_requests"]))
     print("Last search: %s   Last look at the mail: %s" % (x["last_search"] or "never", x["last_mail"] or "never"))
     print("Due within 7 days:")
     for d in x["due_within_7_days"]:
@@ -135,13 +179,31 @@ def work(store):
     name = models.describe(store, store.profile())["name"]
     if not name:
         raise StoreError("No model is connected. Connect one in the app under Settings, or let an assistant that works in this folder do the requests (AGENTS.md).")
+    desk = assistant.Desk(store, lambda step: print("  %s ..." % step, flush=True))
+    desk.recover(False)
     todo = [r for r in reversed(store.requests()) if r["status"] == "open" and r["kind"] not in assistant.IN_FOLDER]
-    for r in todo:
-        print("%s%s ..." % (REQUEST_KINDS[r["kind"]], " for %s" % store.app(r["app"])["company"] if r["app"] in store.app_ids() else ""), flush=True)
-        done = assistant.Desk(store).do(r)
-        print("  %s" % ((done["answer"] or "Done.") if done else next(x.get("problem") or "Not done." for x in store.requests() if x["id"] == r["id"])))
+    for n, r in enumerate(todo):
+        print("%s%s" % (REQUEST_KINDS[r["kind"]], " for %s" % store.app(r["app"])["company"] if r["app"] in store.app_ids() else ""), flush=True)
+        done = desk.do(r)
+        now = done or next((x for x in store.requests() if x["id"] == r["id"]), {})
+        print("  %s" % ((done["answer"] or "Done.") if done else now.get("problem") or desk.paused or {"working": "The open app is doing this at the moment.", "done": "This was done in the meantime."}.get(now.get("status"), "Not done.")))
+        if done and r["app"] and r["kind"] in assistant.WRITES:
+            print("  Left for you: %s" % (", ".join(prepare.left(store, store.app(r["app"]))) or "read everything and send it"))
+        if desk.paused:
+            print("The other %d requests wait." % (len(todo) - n - 1) if len(todo) - n > 1 else "", end="\n" if len(todo) - n > 1 else "")
+            break
     if not todo:
         print("No open requests for %s." % name)
+
+
+def print_letters(store):
+    """The PDF of every letter that is complete and has none yet."""
+    for app_id in prepare.to_print(store):
+        try:
+            print("Made %s for %s" % (prepare.print_letter(store, app_id), store.app(app_id)["company"]))
+        except StoreError as e:
+            print("No PDF for %s: %s" % (store.app(app_id)["company"], e))
+            break  # without a browser the next one would fail too
 
 
 def progress():
@@ -195,9 +257,13 @@ def main(argv=None):
     c.add_argument("file")
     c.add_argument("--title", default="")
     sub.add_parser("pdf").add_argument("id")
-    c = sub.add_parser("questions")
-    c.add_argument("id")
-    c.add_argument("file")
+    for name in ("questions", "cv"):
+        c = sub.add_parser(name)
+        c.add_argument("id")
+        c.add_argument("file")
+    c = sub.add_parser("prepare")
+    c.add_argument("id", nargs="+")
+    c.add_argument("--again", action="store_true", help="read the posting and the form again")
     c = sub.add_parser("task")
     c.add_argument("title", nargs="?")
     c.add_argument("fields", nargs="*")
@@ -243,8 +309,11 @@ def main(argv=None):
         look(store, o.minutes, o.check_only)
     elif o.command == "routine":
         look(store, o.minutes)
+        for a in prepare.daily_pick(store):
+            print("Picked to prepare: %s, %s" % (a["company"], a.get("role") or ""))
         if (store.profile().get("assistant") or {}).get("provider"):
             work(store)
+        print_letters(store)
         store.backup()
         print()
         print_status(overview(store))
@@ -317,19 +386,43 @@ def main(argv=None):
         print("Saved %s: %s" % (a["id"], STATUS_NAMES[a["status"]]))
     elif o.command == "letter":
         text = Path(o.file).read_text(encoding="utf-8-sig") if o.file != "-" else sys.stdin.read()
+        odd = compare(store, o.id, "letter", text)
         if store.letter(o.id)["text"].strip() not in ("", text.strip()):
             print("The earlier letter is kept in %s" % store.keep_letter(o.id))
         store.save_letter(o.id, text)
         if o.title or not store.app(o.id).get("letter"):
             store.update_app(o.id, {"letter": {"title": o.title or "Cover letter"}})
-        print("Letter saved: %d words, %d gaps to fill." % (documents.words(text), len(documents.gaps(text))))
+        print("Letter saved: %d words, %d gaps to fill.%s" % (documents.words(text), len(documents.gaps(text)), odd))
+        if documents.letter_pdf(store, store.app(o.id)) in ("missing", "old"):
+            try:
+                print("Made %s" % documents.make_letter_pdf(store, o.id))
+            except StoreError as e:
+                print("No PDF yet: %s" % e)
+    elif o.command == "cv":
+        text = (Path(o.file).read_text(encoding="utf-8-sig") if o.file != "-" else sys.stdin.read()).strip() + "\n"
+        odd, n = compare(store, o.id, "cv", text), documents.make_cv_pdf(store, o.id, text)
+        print("Made %s: %s. This application now uses it.%s" % (documents.cv_name(store.profile()), "one page" if n == 1 else "%d pages, so shorten it if one page is usual here" % n, odd))
+    elif o.command == "prepare":
+        for app_id in o.id:
+            if o.again:
+                store.update_app(app_id, {"form": None}, quiet=True)
+                print(read_again(store, app_id))
+            problems = prepare.certain(store, app_id, lambda step: print("%s ..." % step, flush=True))
+            for part in ("posting", "form"):
+                if problems[part]:
+                    print(problems[part])
+            x = full(store, app_id)
+            print("\n%s, %s  [%s]\nCV: %s" % (x["application"]["company"], x["application"].get("role") or "", app_id, x["application"].get("cv") or "not chosen, there are: %s" % (", ".join(c["name"] for c in x["cvs"]) or "none")))
+            print_left(x)
+            print(questions(x["application"]))
     elif o.command == "questions":
         from . import assistant
-        new = assistant.pairs(Path(o.file).read_text(encoding="utf-8-sig") if o.file != "-" else sys.stdin.read())
+        new, wrong = assistant.fit_answers(store.app(o.id), Path(o.file).read_text(encoding="utf-8-sig") if o.file != "-" else sys.stdin.read())
         if not new:
-            raise StoreError("There are no questions in this file. Write each one on a line that starts with Q: and the answer below it with A:")
+            raise StoreError("There are no answers in this file that fit the form. Write each question on a line that starts with Q: and the answer below it with A:, and choose from the options word for word.")
+        odd = compare(store, o.id, "answers", "\n".join(x["a"] for x in new))
         store.update_app(o.id, {"answers": assistant.add_answers(store.app(o.id).get("answers"), new)}, "Drafts for the form: %d" % len(new))
-        print("Saved %d answers. What was written before stays." % len(new))
+        print("Saved %d answers. What the person wrote stays.%s%s" % (len(new), " %d named none of the options and were left out." % wrong if wrong else "", odd))
     elif o.command == "pdf":
         print("Made %s" % documents.make_letter_pdf(store, o.id))
     elif o.command == "task":

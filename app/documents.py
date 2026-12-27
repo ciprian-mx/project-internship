@@ -12,8 +12,8 @@ import time
 from pathlib import Path
 
 from . import paths, places
-from .store import OWN_CV, OWN_FILE, STATUS_NAMES, StoreError
-from .util import fold, now, read_text, today, write_bytes
+from .store import OWN_CV, OWN_FILE, OWN_TEXT, STATUS_NAMES, StoreError
+from .util import fold, now, read_bytes, read_text, today, write_bytes, write_text
 
 MONTHS = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 # A gap is something only you can fill in: [at least two words, or one long one, in square brackets].
@@ -138,43 +138,186 @@ def refresh_cv(store, app, profile):
         return
     target, source = folder / cv_name(profile), folder / OWN_FILE if choice == OWN_CV else store.path("cvs", Path(choice).name)
     if choice == OWN_CV and not source.is_file() and target.is_file():
-        write_bytes(source, target.read_bytes())
-    if source.is_file() and not (target.is_file() and target.read_bytes() == source.read_bytes()):
-        write_bytes(target, source.read_bytes())
+        write_bytes(source, read_bytes(target))
+    if source.is_file() and not (target.is_file() and read_bytes(target) == read_bytes(source)):
+        write_bytes(target, read_bytes(source))
 
 
-# ---------------------------------------------------------------- letters as PDF
-def contact_lines(person):
-    """What stands under your name in a letter: one line, or two when one would be too long."""
-    line = lambda *keys: "  |  ".join(x for x in (_bare_link(person.get(k)) if k in ("website", "linkedin", "github") else person.get(k) for k in keys) if x)
-    lines = [line("phone", "email", "website", "linkedin", "github")]
-    if len(lines[0]) > 105:
-        lines = [line("phone", "email", "website"), line("linkedin", "github")]
-    return [x for x in lines if x]
+# ---------------------------------------------------------------- the paper: letters and CVs
+# A letter in another language gets its date in that language too. The greeting tells which one it is.
+GREETINGS = (("de", r"sehr geehrte|liebe[rs]?\b|guten tag|hallo", "Januar Februar März April Mai Juni Juli August September Oktober November Dezember", "%d. %s %s"),
+             ("fr", r"madame|monsieur|bonjour|cher", "janvier février mars avril mai juin juillet août septembre octobre novembre décembre", "%d %s %s"),
+             ("es", r"estimad|hola|querid", "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre diciembre", "%d de %s de %s"),
+             ("it", r"gentil|egregi|spett|buongiorno", "gennaio febbraio marzo aprile maggio giugno luglio agosto settembre ottobre novembre dicembre", "%d %s %s"),
+             ("nl", r"geachte|beste\b", "januari februari maart april mei juni juli augustus september oktober november december", "%d %s %s"),
+             ("pt", r"prezad|exm[oa]|ola\b", "janeiro fevereiro março abril maio junho julho agosto setembro outubro novembro dezembro", "%d de %s de %s"),
+             ("ro", r"stimat|buna ziua|draga\b", "ianuarie februarie martie aprilie mai iunie iulie august septembrie octombrie noiembrie decembrie", "%d %s %s"),
+             ("pl", r"szanown|dzien dobry", "stycznia lutego marca kwietnia maja czerwca lipca sierpnia września października listopada grudnia", "%d %s %s"))
 
 
-def letter_html(profile, app, text):
-    """A plain A4 letter: your name and contact line, the date, then the text."""
-    contact = "<br>".join(html.escape(x) for x in contact_lines(profile.get("person") or {}))
+def language(text):
+    """The language of a letter: "en" unless its greeting is one of another language."""
+    first = fold(next((x for x in str(text or "").split("\n") if x.strip()), "")).strip()
+    return next((code for code, rx, _, _ in GREETINGS if re.match(r"(?:%s)" % rx, first)), "en")
+
+
+def day_in(code, iso):
+    for lang, _, months, form in GREETINGS:
+        if lang == code:
+            y, m, d = iso.split("-")
+            return form % (int(d), months.split()[int(m) - 1], y)
+    return _day(iso)
+
+
+def contact_lines(person, *more):
+    """What stands under your name: one line, or two when one would be too long. Each line is a list of (text, link)."""
+    link = {"email": "mailto:%s", "website": "%s", "linkedin": "%s", "github": "%s"}
+    part = lambda k: (_bare_link(person[k]) if k in ("website", "linkedin", "github") else person[k], link[k] % person[k] if k in link else "") if person.get(k) else None
+    line = lambda *keys: [x for x in (part(k) for k in keys) if x]
+    width = lambda parts: sum(len(x[0]) + 5 for x in parts)
+    first = [(x, "") for x in more if x]
+    rows = [first + line("phone", "email", "website", "linkedin", "github")]
+    if width(rows[0]) > 108:
+        rows = [first + line("phone", "email", "website"), line("linkedin", "github")]
+    return [r for r in rows if r]
+
+
+def _contact(person, *more):
+    show = lambda text, link: '<a href="%s">%s</a>' % (html.escape(link), html.escape(text)) if re.match(r"(?:https?://|mailto:)", link) else html.escape(text)
+    return "<br>".join(" <i>|</i> ".join(show(*x) for x in row) for row in contact_lines(person, *more))
+
+
+_fonts = []
+
+
+def _sheet(title, lang, style, body):
+    """One A4 document in the app's own type, complete in itself."""
+    if not _fonts:
+        _fonts.append("".join("@font-face{font-family:Letter;font-weight:%d;src:url(data:font/woff2;base64,%s) format('woff2');unicode-range:%s}" % (
+            w, base64.b64encode((paths.WEB / "fonts" / ("stix-%s-%d.woff2" % (part, w))).read_bytes()).decode(), rng)
+            for w in (400, 600) for part, rng in (("latin", "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212"),
+                                                  ("latin-ext", "U+0100-02BA,U+1E00-1E9F,U+20A0-20AB,U+20AD-20C0"))))
+    return """<!doctype html><html lang="%s"><head><meta charset="utf-8"><link rel="icon" href="/icon.svg"><title>%s</title><style>%s
+html{font-family:Letter,'STIX Two Text','Times New Roman',serif;color:#000;-webkit-print-color-adjust:exact}
+body,h1,h2,h3,p,ul{margin:0;padding:0}
+h1,h2,h3,b{font-weight:600}
+a{color:inherit;text-decoration:none}
+i{font-style:normal}
+%s</style></head><body>%s</body></html>""" % (lang, html.escape(title), _fonts[0], style, body)
+
+
+LETTER_STYLE = """@page{size:A4;margin:21mm 24mm 18mm}
+html{font-size:%spt;line-height:1.48}
+header{border-bottom:.7pt solid #000;padding-bottom:7pt}
+h1{font-size:1.72rem;line-height:1.15;letter-spacing:-.005em}
+header p{font-size:.86rem;line-height:1.5;margin-top:3pt}
+header i{padding:0 .3em}
+.to{display:flex;justify-content:space-between;align-items:baseline;gap:18pt;margin:20pt 0 19pt;line-height:1.4}
+time{white-space:nowrap}
+main p{margin-bottom:.86rem;orphans:3;widows:3;text-wrap:pretty}
+main p:last-child{margin-bottom:0;break-before:avoid}
+@media screen{body{max-width:162mm;margin:21mm auto;padding:0 5mm}}
+"""
+
+
+def letter_html(profile, app, text, size=11):
+    """An A4 letter: your name and contact line, for whom it is, the date, then the text."""
     blocks = [x.strip() for x in re.split(r"\n\s*\n", (text or "").strip()) if x.strip()]
     body = "\n".join("<p>%s</p>" % "<br>".join(html.escape(line.strip()) for line in b.split("\n")) for b in blocks)
-    title = (app.get("letter") or {}).get("title") or "Cover letter"
-    fonts = "".join("@font-face{font-family:Letter;font-weight:%d;src:url(data:font/woff2;base64,%s) format('woff2');unicode-range:%s}" % (
-        w, base64.b64encode((paths.WEB / "fonts" / ("stix-%s-%d.woff2" % (part, w))).read_bytes()).decode(), rng)
-        for w in (400, 600) for part, rng in (("latin", "U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+2000-206F,U+20AC,U+2122,U+2212"),
-                                              ("latin-ext", "U+0100-02BA,U+1E00-1E9F,U+20A0-20AB,U+20AD-20C0")))
-    return """<!doctype html><html lang="en"><head><meta charset="utf-8"><link rel="icon" href="/icon.svg"><title>%s</title><style>%s
-@page{size:A4;margin:22mm 24mm}
-html{font:400 11pt/1.5 Letter,'STIX Two Text','Times New Roman',serif;color:#000}
-body{margin:0}
-header{border-bottom:.6pt solid #000;padding-bottom:8pt;margin-bottom:20pt}
-header b{display:block;font-size:17pt;line-height:1.2;font-weight:600}
-header span{font-size:9.5pt}
-time{display:block;margin-bottom:16pt}
-p{margin:0 0 10pt;orphans:3;widows:3}
-@media screen{body{max-width:162mm;margin:22mm auto;padding:0 5mm}}
-</style></head><body><header><b>%s</b><span>%s</span></header><time>%s</time>%s</body></html>""" % (
-        html.escape("%s, %s" % (title, full_name(profile))), fonts, html.escape(full_name(profile)), contact, _day(now()[:10]), body)
+    title, lang = (app.get("letter") or {}).get("title") or "Cover letter", language(text)
+    to = "<div><b>%s</b>%s</div>" % (html.escape(app.get("company") or ""), "<br>" + html.escape(app["role"]) if app.get("role") else "")
+    return _sheet("%s, %s" % (title, full_name(profile)), lang, LETTER_STYLE % size, '<header><h1>%s</h1><p>%s</p></header><div class="to">%s<time>%s</time></div><main>%s</main>' % (
+        html.escape(full_name(profile)), _contact(profile.get("person") or {}), to, html.escape(day_in(lang, now()[:10])), body))
+
+
+# Nothing on the page is positioned: programs that read CVs get the text in the order in which it was painted.
+# A CV as text: "## Section", "### Title | place | dates", "- point" and "Name: list". The app makes the page from it.
+CV_STYLE = """@page{size:A4;margin:16mm 18mm 14mm}
+html{font-size:%spt;line-height:1.36}
+header{margin-bottom:.9rem}
+h1{font-size:2.05rem;line-height:1.12;letter-spacing:-.01em}
+header p{font-size:.93rem;margin-top:3pt}
+header i{padding:0 .3em}
+h2{font-size:1.16rem;line-height:1.2;border-bottom:.5pt solid #555;padding-bottom:2pt;margin:1.05rem 0 .5rem;break-after:avoid}
+h3{font-size:1rem;display:flex;justify-content:space-between;align-items:baseline;gap:14pt;margin-top:.55rem;break-after:avoid}
+h2+h3{margin-top:0}
+h3 span,h3 time{font-weight:400}
+h3 time{white-space:nowrap}
+ul{list-style:none}
+li{padding-left:1.05em;margin-top:.17rem;break-inside:avoid;text-wrap:pretty}
+li::before{content:"•";display:inline-block;width:.85em;margin-left:-.85em}
+p.line{margin-top:.17rem;text-wrap:pretty}
+@media screen{body{max-width:174mm;margin:16mm auto;padding:0 5mm}}
+"""
+WHEN = re.compile(r"\d{4}|\b(?:present|today|now|heute|aktuell|current|ongoing|expected|oggi|actual\w*|presente|aujourd|heden|prezent)\b", re.I)
+
+
+def _rich(text):
+    """One line of a CV: bold marks and links are kept, everything else is plain text."""
+    out = html.escape(re.sub(r"\s+", " ", text).strip(), quote=True)
+    out = re.sub(r"\[([^\[\]]+)\]\((https?://[^\s()]+)\)", lambda m: '<a href="%s">%s</a>' % (m.group(2), m.group(1)), out)
+    out = re.sub(r"(?<![\w\"/>=])((?:https?://|www\.)[^\s<>()|,;]+[^\s<>()|,;.])", lambda m: '<a href="%s">%s</a>' % (m.group(1) if m.group(1).startswith("http") else "https://" + m.group(1), re.sub(r"^https?://(?:www\.)?", "", m.group(1)).rstrip("/")), out)
+    return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", out).replace("**", "")
+
+
+def cv_lines(text):
+    """[(kind, text)] of a CV: section, entry, point or line. The highest level of headings that is there makes the sections."""
+    rows = [x.rstrip() for x in str(text or "").replace("\r\n", "\n").split("\n")]
+    levels = sorted({len(m.group(1)) for m in (re.match(r"^\s{0,3}(#{1,6})\s+\S", x) for x in rows) if m})
+    out = []
+    for x in rows:
+        head, point = re.match(r"^\s{0,3}(#{1,6})\s+(.+?)\s*#*$", x), re.match(r"^\s*[-*•‣▪–]\s+(.+)$", x)
+        if head:
+            out.append(("section" if len(head.group(1)) == levels[0] else "entry", head.group(2).strip("* ")))
+        elif point:
+            out.append(("point", point.group(1)))
+        elif re.match(r"^\s*([-*_])\1{2,}\s*$", x):
+            continue
+        elif x.strip():
+            if out and out[-1][0] == "point" and re.match(r"^\s{2,}\S", x):
+                out[-1] = ("point", out[-1][1] + " " + x.strip())  # a point that goes on in the next line
+            else:
+                out.append(("line", x.strip()))
+    return out
+
+
+def cv_html(profile, text, size=10):
+    """A CV on A4 that matches the letter, made from the text of a CV."""
+    person, body, points = profile.get("person") or {}, [], False
+    home = ", ".join(x for x in (person.get("city"), person.get("country")) if x)
+    for kind, x in cv_lines(text) + [("end", "")]:
+        if points and kind != "point":
+            body.append("</ul>")
+            points = False
+        if kind == "section":
+            body.append("<h2>%s</h2>" % _rich(x))
+        elif kind == "entry":
+            parts = [p.strip() for p in x.split("|") if p.strip()]
+            when = parts.pop() if len(parts) > 1 and WHEN.search(parts[-1]) else ""
+            body.append("<h3><div>%s%s</div>%s</h3>" % (_rich(parts[0]) if parts else "", "<span>, %s</span>" % _rich(", ".join(parts[1:])) if len(parts) > 1 else "", "<time>%s</time>" % _rich(when) if when else ""))
+        elif kind == "point":
+            body.append(("" if points else "<ul>") + "<li>%s</li>" % _rich(x))
+            points = True
+        elif kind == "line":
+            m = re.match(r"^\**([^:*]{2,40}?)\**\s*:\**\s+(.+)$", x)
+            body.append('<p class="line">%s</p>' % ("<b>%s:</b> %s" % (_rich(m.group(1)), _rich(m.group(2))) if m else _rich(x)))
+    return _sheet("CV, %s" % full_name(profile), "en", CV_STYLE % size, "<header><h1>%s</h1><p>%s</p></header>%s" % (html.escape(full_name(profile)), _contact(person, home), "\n".join(body)))
+
+
+def pages(data):
+    """How many pages a PDF has that a browser printed."""
+    return len(re.findall(rb"/Type\s*/Page\b(?!s)", data)) or 1
+
+
+def fit_on_one_page(make, sizes):
+    """Prints with the first size that needs one page. When none does, the first size stays: two full pages read better than one with tiny letters."""
+    first = None
+    for size in sizes:
+        data = print_pdf(make(size))
+        first = first or data
+        if pages(data) < 2:
+            return data
+    return first
 
 
 def find_browser():
@@ -238,6 +381,38 @@ def print_pdf(page, timeout=45):
             time.sleep(0.3)
 
 
+def letter_pdf(store, app, profile=None):
+    """What there is to say about the PDF of a letter: "" (no letter to print), "gaps", "missing", "old" or "ready"."""
+    title = ((app.get("letter") or {}).get("title") or "").lower()
+    text = store.letter(app["id"])["text"] if app.get("letter") and not title.startswith("message") else ""
+    if not text.strip():
+        return ""
+    folder = store.app_dir(app["id"])
+    pdf, state = folder / letter_name(profile or store.profile(), app), "missing"
+    try:
+        state = "ready" if pdf.stat().st_mtime >= (folder / "letter.md").stat().st_mtime else "old"
+    except OSError:
+        pass
+    return "gaps" if state != "ready" and gaps(text) else state
+
+
+def make_cv_pdf(store, app_id, text):
+    """The CV of one application, from its text. The text is kept next to it, so that you can change a line."""
+    if len(cv_lines(text)) < 4:
+        raise StoreError("There is no CV in this text.")
+    app, profile, folder = store.app(app_id), store.profile(), store.app_dir(app_id)
+    data = fit_on_one_page(lambda size: cv_html(profile, text, size), (10, 9.6, 9.2, 8.8))
+    with store.lock:
+        for name in (OWN_FILE, OWN_TEXT):
+            if (folder / name).is_file() and (name == OWN_FILE or read_text(folder / name) != text):
+                store.keep_file(app_id, name)
+        write_text(folder / OWN_TEXT, text)
+        write_bytes(folder / OWN_FILE, data)
+        app = store.update_app(app_id, {"cv": OWN_CV}) if app.get("cv") != OWN_CV else app
+    refresh_cv(store, app, profile)
+    return pages(data)
+
+
 def make_letter_pdf(store, app_id, allow_gaps=False):
     app, profile = store.app(app_id), store.profile()
     text = store.letter(app_id)["text"]
@@ -247,7 +422,7 @@ def make_letter_pdf(store, app_id, allow_gaps=False):
     if left and not allow_gaps:
         raise StoreError("Fill in the %s first: %s" % ("gap" if len(left) == 1 else "%d gaps" % len(left), left[0][:120]))
     name = letter_name(profile, app)
-    data = print_pdf(letter_html(profile, app, text))
+    data = fit_on_one_page(lambda size: letter_html(profile, app, text, size), (11, 10.5, 10))
     try:
         write_bytes(store.app_dir(app_id) / name, data)
     except OSError:

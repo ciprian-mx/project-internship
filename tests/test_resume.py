@@ -72,6 +72,8 @@ class Details(unittest.TestCase):
             roles = resume.suggested_roles(degree)
             self.assertEqual((roles.get(first), 1 <= len(roles) <= 4), (3, True), (degree, roles))
         self.assertEqual(resume.suggested_roles("BSc Astrology"), {})
+        for title, field in (("Student assistant, University library", []), ("Student assistant in the logistics department", ["operations"]), ("Research assistant, Institute of Physics", ["research"])):
+            self.assertEqual(list(resume.suggested_roles("BSc Astrology", [title])), field)
 
     def test_everything_on_one_line(self):
         s = read("Nora-Lin Sample\nnora.sample@example.com\n\nEducation\nExample University Utrecht, BSc Economics and Business Economics, Sep 2024 - Jun 2027\n\nSkills\nExcel, SQL\n")["studies"]

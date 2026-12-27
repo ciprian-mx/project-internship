@@ -19,9 +19,10 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import __version__, assistant, boards, discover, documents, fields, models, paths, places, postings, resume, score, search, sources
-from .store import OWN_FILE, REQUEST_KINDS, STATUS_NAMES, STATUSES, Conflict, Store, StoreError
-from .util import now, read_text, today, utc_offset, write_text
+from . import __version__, assistant, boards, discover, documents, fields, forms, models, paths, places, postings, prepare, resume, score, search, sources
+from .prepare import why_unread
+from .store import OWN_FILE, OWN_TEXT, REQUEST_KINDS, STATUS_NAMES, STATUSES, Conflict, Store, StoreError
+from .util import now, read_bytes, read_text, today, utc_offset, write_text
 
 PORT = 8787
 MB = 1024 * 1024
@@ -75,7 +76,7 @@ class SearchJob:
 class App:
     def __init__(self, store=None, demo=False):
         self.store, self.demo = store or Store(), demo
-        self.job, self.desk = SearchJob(self.store), assistant.Desk(self.store)
+        self.job, self.desk, self.printer = SearchJob(self.store), assistant.Desk(self.store), prepare.Printer(self.store)
         self.sites = json.loads(read_text(paths.CONFIG / "sites.json", "{}")).get("sites") or []
         self.cache = ("", None)
         self.stop = None  # ends the server, set by serve()
@@ -91,7 +92,7 @@ class App:
         s = self.store
         base = {"version": __version__, "demo": self.demo, "today": today(), "options": dict(places.options(), **fields.options()), "statuses": [[k, STATUS_NAMES[k]] for k in STATUSES],
                 "request_kinds": REQUEST_KINDS, "in_folder": list(assistant.IN_FOLDER), "providers": models.offers(), "sites": self.sites, "search": self.job.status, "folder": str(s.root),
-                "command": "py -3 -m app" if sys.platform.startswith("win") else "python3 -m app", "program": str(paths.ROOT)}
+                "command": "py -3 -m app" if sys.platform.startswith("win") else "python3 -m app", "program": str(paths.ROOT), "hands": [] if self.demo else models.hands()}
         if not s.exists():
             return dict(base, setup=True, profile=json.loads(read_text(paths.TEMPLATES / "profile.json", "{}")))
         stamp = s.stamp() + today()
@@ -112,11 +113,11 @@ class App:
                 if a:
                     apps.append(self.card(a, profile, have))
             matches = {k: m if m.get("kind") == "research" else dict(m, rated=score.of(m, profile, have)) for k, m in safe(s.matches, {}).items()}
-            data = {"profile": profile, "answers": safe(s.answers, []), "ideas": safe(s.ideas, []), "tasks": safe(s.tasks, {}), "matches": matches,
+            data = {"profile": profile, "answers": safe(s.answers, []), "ideas": safe(s.ideas, []), "tasks": safe(s.tasks, {}), "matches": matches, "helper": safe(lambda: prepare.helper(s, self.demo), ""), "unprepared": safe(lambda: prepare.unprepared(s), []),
                     "requests": safe(s.requests, []), "state": safe(s.state, {}), "cvs": safe(s.cvs, []), "cv_sources": s.cv_sources(), "apps": apps, "problems": problems, "stamp": stamp,
                     "rights": {k: places.rights(profile, k) for k in (profile.get("search") or {}).get("regions") or {} if k not in ("Remote", "Other")}, "sources": safe(lambda: self.sources(profile), {})}
             self.cache = (stamp, data)
-        return dict(base, setup=False, assistant=models.describe(s, self.cache[1]["profile"]), **self.cache[1])
+        return dict(base, setup=False, assistant=models.describe(s, self.cache[1]["profile"]), desk=self.desk.view(), **self.cache[1])
 
     def sources(self, profile):
         """Every place the search looks at: whether it is on, what it brought last time and what went wrong."""
@@ -129,51 +130,46 @@ class App:
         text = read_text(self.store.app_dir(a["id"]) / "letter.md")
         files = [f["name"] for f in self.store.files(a["id"])]
         rated = score.of(dict(a, region=places.region_of(a, profile)), profile, have) if a.get("role") and a.get("kind") != "research" else None
-        return dict(a, words=documents.words(text), gaps=len(documents.gaps(text)), files=files, rated=rated)
+        pdf, pack = documents.letter_pdf(self.store, a, profile), []
+        if pdf == "ready":
+            pack.append(documents.letter_name(profile, a))
+        if a.get("cv") and documents.cv_name(profile) in files:
+            pack.append(documents.cv_name(profile))
+        return dict(a, words=documents.words(text), gaps=len(documents.gaps(text)), files=files, rated=rated, pdf=pdf, left=prepare.left(self.store, a, profile), doubts=prepare.doubts(self.store, a), form_url=forms.address(a.get("url")), pack=pack)
 
     def one(self, app_id):
         """Everything for one application's page."""
         s = self.store
-        a, profile = s.app(app_id), s.profile()
-        try:
-            documents.refresh_cv(s, a, profile)
-        except OSError:
-            pass
-        d = s.app_dir(app_id)
-        return {"app": self.card(a, profile), "letter": s.letter(app_id), "files": [f for f in s.files(app_id) if f["name"] != OWN_FILE], "own_cv": (d / OWN_FILE).is_file(), "folder": str(d), "posting": s.posting(app_id),
+        self._copy_cv(app_id)
+        a, profile, d = s.app(app_id), s.profile(), s.app_dir(app_id)
+        return {"app": self.card(a, profile), "letter": s.letter(app_id), "readable": bool(forms.find(a.get("url"))[0]), "no_ai": prepare.no_ai(s, a), "cv_text": read_text(d / OWN_TEXT),
+                "files": [f for f in s.files(app_id) if f["name"] not in (OWN_FILE, OWN_TEXT)], "own_cv": (d / OWN_FILE).is_file(), "folder": str(d), "posting": s.posting(app_id),
                 "sheet": documents.copy_sheet(profile, a, s.answers(), documents.load_messages()), "cv_name": documents.cv_name(profile),
                 "letter_name": documents.letter_name(profile, a), "region": places.region_of(a, profile), "old_letters": s.old_letters(app_id)}
 
-    def posting(self, app_id):
-        """Reads the posting again: keeps its text (postings disappear) and checks whether you can apply."""
-        s = self.store
-        a = s.app(app_id)
-        if not a.get("url"):
-            raise StoreError("Add the link to the posting first.")
+    def _copy_cv(self, app_id):
+        """Puts the chosen CV next to the letter, under its neutral name."""
         try:
-            d = postings.read(a["url"], None, a["company"])
-        except postings.Unreadable as e:
-            if e.kind == "gone":
-                s.update_app(app_id, {"fit": {"verdict": "closed", "why": ["The posting is no longer online"], "facts": {}, "quote": "", "checked": today()}}, log="The posting is gone")
-                raise StoreError("The posting is no longer online.")
-            raise StoreError(why_unread(e))
-        f = score.read(d["text"], s.profile(), places.where(a), a.get("role") or d.get("title") or "", a["company"])
-        if d.get("deadline") and "Deadline" not in f["facts"]:
-            f["facts"]["Deadline"] = d["deadline"]
-        s.save_posting(app_id, d["text"], a["url"], d.get("title"))
-        changes = {"fit": f}
-        if not a.get("deadline") and f["facts"].get("Deadline"):
-            changes["deadline"] = f["facts"]["Deadline"]
-        return s.update_app(app_id, changes)
+            documents.refresh_cv(self.store, self.store.app(app_id), self.store.profile())
+        except OSError:
+            pass  # the copy is open in another program, so the next visit makes it
 
-    def _posting_later(self, app_id):
+    def _saved(self, a):
+        """A posting became an application. An assistant prepares it when you want that; what needs none is done in any case."""
+        if self.demo or a["status"] != "wish":
+            return
+        who = prepare.helper(self.store) if (self.store.profile().get("auto") or {}).get("saved") and a.get("role") else ""
+        if who:
+            self.store.add_request("prepare", a["id"], by="model" if who == "model" else "")
+        if who == "model":
+            return self.desk.begin()
+
         def work():
             try:
-                self.posting(app_id)
+                prepare.certain(self.store, a["id"])
             except Exception:
                 pass
-        if not self.demo:
-            threading.Thread(target=work, daemon=True).start()
+        threading.Thread(target=work, daemon=True).start()
 
     # ------------------------------------------------------------ actions, called as POST /api/<name>
     def do_setup(self, b):
@@ -198,9 +194,9 @@ class App:
     def do_app_new(self, b):
         a = self.store.create_app(b.get("fields") or {})
         if b.get("text"):
-            return self.do_posting({"id": a["id"], "text": b["text"]})
-        if a.get("url") and a["status"] == "wish":
-            self._posting_later(a["id"])
+            a = self.do_posting({"id": a["id"], "text": b["text"]})
+        if a.get("url") or b.get("text"):
+            self._saved(a)
         return a
 
     def do_look_up(self, b):
@@ -218,9 +214,13 @@ class App:
         return {"url": url, "company": d.get("company") or search.company_at(self.store, url), "role": d.get("title") or "", "location": d.get("location") or "", "deadline": d.get("deadline") or "", "text": d["text"]}
 
     def do_app(self, b):
-        if "cv" in (b.get("changes") or {}):
-            documents.refresh_cv(self.store, self.store.app(b.get("id")), self.store.profile())  # keeps your own version before another one is chosen
-        return self.store.update_app(b.get("id"), b.get("changes") or {}, b.get("log"))
+        chosen = "cv" in (b.get("changes") or {})
+        if chosen:
+            self._copy_cv(b.get("id"))  # keeps your own version before another one is chosen
+        a = self.store.update_app(b.get("id"), b.get("changes") or {}, b.get("log"))
+        if chosen:
+            self._copy_cv(a["id"])
+        return a
 
     def do_app_delete(self, b):
         return {"trash": self.store.delete_app(b.get("id"))}
@@ -231,11 +231,11 @@ class App:
     def do_sent(self, b):
         """The application went out: note the date and set a reminder."""
         s, day = self.store, b.get("date") or today()
-        try:
-            documents.refresh_cv(s, s.app(b.get("id")), s.profile())
-        except OSError:
-            pass  # the PDF is open in another program; the copy from the last visit is the one that was sent
+        self._copy_cv(b.get("id"))
         a = s.update_app(b.get("id"), {"status": "applied", "applied": day, "due": "", "next": ""})
+        for r in s.requests():
+            if r["app"] == a["id"] and r["status"] in ("open", "working") and r["kind"] in ("prepare", "letter", "answers", "cv", "fill"):
+                self.do_request_close({"id": r["id"], "answer": "You sent the application in the meantime."})
         task = None
         if b.get("remind"):
             due = (dt.date.fromisoformat(day) + dt.timedelta(days=14)).isoformat()
@@ -243,7 +243,9 @@ class App:
         return {"app": a, "task": task}
 
     def do_letter(self, b):
-        return self.store.save_letter(b.get("id"), b.get("text") or "", b.get("base"))
+        got = self.store.save_letter(b.get("id"), b.get("text") or "", b.get("base"))
+        self.printer.soon(b["id"])
+        return got
 
     def do_letter_start(self, b):
         """A new letter from the template or from another application's letter."""
@@ -263,6 +265,7 @@ class App:
         if not old:
             raise StoreError("That version no longer exists.")
         s.keep_letter(b["id"])
+        self.printer.soon(b["id"], 0)
         return s.save_letter(b["id"], old["text"])
 
     def do_letter_pdf(self, b):
@@ -270,11 +273,34 @@ class App:
 
     def do_posting(self, b):
         if b.get("text"):
-            a = self.store.app(b.get("id"))
-            self.store.save_posting(a["id"], b["text"], a.get("url") or "", a.get("role") or "")
-            f = score.read(b["text"], self.store.profile(), places.where(a), a.get("role") or "", a["company"])
-            return self.store.update_app(a["id"], {"fit": f})
-        return self.posting(b.get("id"))
+            a = prepare.take_posting(self.store, b.get("id"), b["text"])
+            stuck = next((r for r in self.store.requests() if r["app"] == a["id"] and r["status"] == "open" and r.get("problem") and r.get("by") == "model"), None)
+            if stuck and self.connected():  # it only waited for this text
+                self.do_request_run({"id": stuck["id"]})
+            return a
+        return prepare.read_posting(self.store, b.get("id"))
+
+    def do_form(self, b):
+        """Reads the questions of the form, or takes those that the bookmark found in the open form."""
+        s, a = self.store, self.store.app(b.get("id"))
+        if b.get("found") is not None:
+            clean = [dict({k: bool(x.get(k)) for k in ("must", "many", "date", "number", "file", "agree")}, q=str(x.get("q") or "")[:500], name=str(x.get("name") or "")[:200], more=str(x.get("more") or "")[:400], max=x.get("max"),
+                          options=[str(o)[:200] for o in x.get("options") or [] if str(o).strip()][:400]) for x in b["found"][:200] if isinstance(x, dict)]
+            got = forms.sort(clean)
+            if (a.get("form") or {}).get("read"):  # what is known already stays, for example when the form has several pages
+                before = a["form"]
+                got = dict(got, letter=before.get("letter") if got["letter"] == "no" else got["letter"], yours=list(dict.fromkeys((before.get("yours") or []) + got["yours"])))
+            return forms.keep(s, a["id"], dict(got, system=str(b.get("system") or "")[:60]))
+        if self.demo:
+            raise StoreError("The demo opens no links.")
+        try:
+            return forms.bring(s, a["id"])
+        except postings.Unreadable as e:
+            raise StoreError({"refused": "The questions of this form cannot be read from outside. Open the form and use the bookmark, or add them here.", "gone": "The posting is no longer online."}.get(e.kind) or why_unread(e))
+
+    def do_cv_text(self, b):
+        """Your own changes to the CV of one application. The PDF is made again."""
+        return {"pages": documents.make_cv_pdf(self.store, b.get("id"), str(b.get("text") or "").replace("\r\n", "\n")[:30000])}
 
     def do_file_delete(self, b):
         self.store.trash_file(self.store.app_dir(b.get("id")), b.get("name") or "")
@@ -312,9 +338,10 @@ class App:
         return search.take_text(self.store, b.get("id"), b.get("text") or "")
 
     def do_match_save(self, b):
+        known = bool((self.store.matches().get(b.get("id")) or {}).get("app"))
         a = self.store.save_match(b.get("id"))
-        if not self.store.posting(a["id"]):
-            self._posting_later(a["id"])
+        if not known:
+            self._saved(a)
         return a
 
     # ------------------------------------------------------------ the assistant
@@ -328,6 +355,35 @@ class App:
         if by:
             self.desk.begin()
         return r
+
+    def do_prepare_all(self, b):
+        """Leaves every application to the assistant whose letter nobody has begun yet, the most urgent first."""
+        by, ids = "model" if self.connected() else "", [i for i in prepare.unprepared(self.store) if not b.get("ids") or i in b["ids"]]
+        for app_id in ids:  # the oldest request is done first
+            self.store.add_request("prepare", app_id, by=by)
+        if by and ids:
+            self.desk.begin()
+        return {"count": len(ids)}
+
+    def do_desk_go(self, b):
+        """Goes on after everything had to wait, for example because a limit was reached."""
+        why = self.desk.view()["paused"]
+        for r in self.store.requests():
+            if why and r["status"] == "open" and r.get("by") == "model" and r.get("problem") == why:
+                self.store.mark_request(r["id"], problem="")
+        self.desk.begin()
+        return {}
+
+    def do_hand(self, b):
+        """Opens the assistant's own program in the folder of the app, for what needs a browser and you beside it."""
+        if self.demo:
+            raise StoreError("The demo starts nothing.")
+        r = self._request(b["id"]) if b.get("id") else b
+        choice = models.chosen(self.store.profile())["provider"]
+        ready = [x for x in models.HANDS if models.program(x)]
+        who = choice if choice in ready else (ready or [""])[0]
+        models.start_in_folder(who, assistant.for_folder(self.store, r.get("kind"), r.get("app") or "", r.get("text") or ""), paths.ROOT, r.get("kind") in assistant.IN_FOLDER)
+        return {"name": models.PROVIDERS[who]["name"]}
 
     def _request(self, request_id):
         r = next((r for r in self.store.requests() if r["id"] == request_id), None)
@@ -352,6 +408,7 @@ class App:
         r = self._request(b.get("id"))
         self.desk.cancel(r["id"])
         got = assistant.apply(self.store, r, b.get("text") or "")
+        self.store.mark_request(r["id"], pasted=True)
         return self.store.close_request(r["id"], got["note"], result=got["result"], changed=got["done"])
 
     def do_request_close(self, b):
@@ -372,8 +429,26 @@ class App:
             raise StoreError("The demo connects to nothing. Start the app without --demo.")
         got = models.connect(self.store, b, b.get("key") or "")
         profile = self.store.save_profile({"assistant": got["choice"]})
-        self.store.forget_problems()
+        self.store.forget_problems(keep=True)
+        for r in self.store.requests():  # what you were about to leave to it
+            if r["id"] in (b.get("then") or []) and r["status"] == "open" and r["kind"] not in assistant.IN_FOLDER:
+                self.store.mark_request(r["id"], by="model")
+        self.desk.begin()
         return {"assistant": models.describe(self.store, profile), "models": got["models"]}
+
+    def do_sign_in(self, b):
+        """Opens the program's own sign-in in a terminal window. It goes on in your browser, and the app sees nothing of it."""
+        if self.demo:
+            raise StoreError("The demo connects to nothing. Start the app without --demo.")
+        models.sign_in(b.get("provider"))
+        return {}
+
+    def do_signed_in(self, b):
+        """Whether the program on this computer is there and signed in."""
+        p = b.get("provider")
+        if models.PROVIDERS.get(p, {}).get("how") != "program":
+            raise StoreError("This service works with a key, not with a sign-in.")
+        return {"there": bool(models.program(p)), "signed_in": models.signed_in(p)}
 
     def do_assistant_look(self, b):
         """Which programs and local models are ready on this computer."""
@@ -458,11 +533,6 @@ class App:
         return {}
 
 
-def why_unread(e):
-    return {"busy": "The job site wants fewer requests at the moment. Try again in ten minutes.", "silent": "The site did not answer. Try again later.", "blocked": "This site cannot be reached from your network.",
-            "refused": "This site does not let programs read its postings. Open it and paste the text."}.get(e.kind, "The app could not make sense of this page. Open it and paste the text.")
-
-
 def read_cv(name, data):
     try:
         return resume.read(name, data)
@@ -545,9 +615,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(self.app.everything())
         if path == "/api/stamp":
             s = self.app.store
-            return self._send({"stamp": s.stamp() + today() if s.exists() else "setup", "search": self.app.job.status})
+            return self._send({"stamp": s.stamp() + today() if s.exists() else "setup", "search": self.app.job.status, "desk": self.app.desk.view()})
         if path == "/api/app":
             return self._send(self.app.one(query.get("id")))
+        if path == "/api/package":
+            return self._send(prepare.package(self.app.store, query.get("id")))
         if path == "/api/text":
             return self._send({"text": self.app.store.match_text(query.get("id"))})
         if path in ("/api/calendar", "/api/export"):
@@ -557,7 +629,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                               extra={"Content-Disposition": 'attachment; filename="%s"' % name})
         if path == "/print":
             s, a = self.app.store, self.app.store.app(query.get("id"))
-            page = documents.letter_html(s.profile(), a, s.letter(a["id"])["text"]).replace("</body>", '<script src="/js/print.js"></script></body>')
+            page = (documents.cv_html(s.profile(), read_text(s.app_dir(a["id"]) / OWN_TEXT)) if query.get("what") == "cv" else documents.letter_html(s.profile(), a, s.letter(a["id"])["text"])).replace("</body>", '<script src="/js/print.js"></script></body>')
             return self._send(page, TYPES[".html"], extra={"Content-Security-Policy": PAGE_POLICY})
         if path.startswith("/file/"):
             return self._file(path[6:].split("/"))
@@ -579,7 +651,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._fail(404, "That file no longer exists.")
         kind = SHOW.get(f.suffix.lower())
         where = "inline" if kind else "attachment"
-        self._send(f.read_bytes(), kind or "application/octet-stream", extra={"Content-Disposition": "%s; filename*=UTF-8''%s" % (where, quote(f.name))})
+        self._send(read_bytes(f), kind or "application/octet-stream", extra={"Content-Disposition": "%s; filename*=UTF-8''%s" % (where, quote(f.name))})
 
     def do_POST(self):
         try:
@@ -661,11 +733,18 @@ def daily(app):
     """While the app is open it searches once a day by itself, and reads postings whenever some are waiting for it."""
     time.sleep(4)
     rest = 0
+    if app.store.exists():
+        app.desk.begin()  # what was waiting when the app was closed
+        for app_id in prepare.to_print(app.store):
+            app.printer.soon(app_id, 0)
     while True:
         try:
             s = app.store
+            app.desk.wake()
             if s.exists():
                 s.backup()
+                if not app.job.status["running"] and (s.state().get("last_search") or "")[:10] == today() and prepare.daily_pick(s):
+                    app.desk.begin()
                 state, prefs = s.state(), s.profile().get("search") or {}
                 if prefs.get("every_day", True) and not app.job.status["running"]:
                     if state.get("auto_day") != today() and (state.get("last_search") or "")[:10] < today():
@@ -700,7 +779,10 @@ def serve(store=None, port=PORT, browser=True, demo=False):
     print("Internship CRM is open at %s" % address, flush=True)
     print("Your data is in %s" % store.root, flush=True)
     print("Keep this window open while you use the app. Close it, or press Ctrl+C, to stop.", flush=True)
-    if not demo:
+    if demo:
+        for app_id in prepare.to_print(store):
+            app.printer.soon(app_id, 0)
+    else:
         app.desk.recover()
         store.set_state(utc_offset=utc_offset())
         threading.Thread(target=daily, args=(app,), daemon=True).start()

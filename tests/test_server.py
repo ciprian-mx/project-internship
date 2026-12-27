@@ -1,3 +1,4 @@
+import base64
 import contextlib
 import io
 import json
@@ -5,6 +6,7 @@ import shutil
 import socket
 import tempfile
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -12,12 +14,14 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from app import __version__, models, postings, server
+from app import __version__, documents, models, paths, postings, server
 from app.demo import small_pdf
 from app.server import App, make_server, running_at, take_over
 from app.store import Store, StoreError
 from tests.helpers import PROFILE, WithStore
+from tests.test_forms import FORM
 
+ONE = b"%PDF-1.4 /Type /Page %%EOF"
 
 class Running(WithStore):
     """The app on a port of its own, for the tests below."""
@@ -30,6 +34,9 @@ class Running(WithStore):
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
         self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
+        patch = mock.patch.object(documents, "print_pdf", return_value=ONE)  # no browser needed
+        self.printed = patch.start()
+        self.addCleanup(patch.stop)
 
     def ask(self, path, body=None, **headers):
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
@@ -119,24 +126,27 @@ class Server(Running):
         self.assertTrue("We build ships." in text and "Short, please" in text and "Nora" not in text)
         self.assertIn("AGENTS.md", self.do("prompt", {"id": r["id"], "folder": True})["text"])
         done = self.do("request_answer", {"id": r["id"], "text": "## Letter\nDear Acme team,\n\nYou build ships, and I have built three of them in a bottle for the model club.\n\n[name]\n## Note\nDone."})
-        self.assertEqual((done["status"], done["changed"], done["answer"]), ("done", ["letter"], "Done."))
+        self.assertEqual((done["status"], done["changed"], done["answer"]), ("done", ["letter", "pdf"], "Done."))
         self.assertIn("Nora-Lin Sample", self.store.letter(a)["text"])
+        self.assertEqual(self.all()["apps"][0]["pdf"], "ready")
 
     def test_with_a_connected_model(self):
         a = self.application()
         self.store.save_letter(a, "My own letter.")
-        failed = self.do("request", {"app": a, "kind": "check"})["id"]
+        failed, wanted, other = [self.do("request", {"app": a, "kind": k, "text": "Please"})["id"] for k in ("check", "interview", "other")]
         self.store.mark_request(failed, by="model", problem="The key does not work.")
         with mock.patch.object(models, "names", return_value=["test-1"]), mock.patch.object(models, "ask", return_value="ready"):
-            got = self.do("assistant", {"provider": "openai", "model": "", "key": "sk-test-secret"})
-        self.assertEqual([(x["problem"], "by" in x) for x in self.store.requests()], [("", False)])
-        self.do("request_close", {"id": failed})
+            got = self.do("assistant", {"provider": "openai", "model": "", "key": "sk-test-secret", "then": [wanted]})
+            self.assertTrue(self.wait(lambda: not self.app.desk.view().get("request") and [x["status"] for x in self.store.requests()].count("done") == 2))
+        # what had failed and what you were about to leave to it goes on, the rest waits for you
+        self.assertEqual({x["id"]: (x["status"], x.get("by")) for x in self.store.requests()}, {failed: ("done", "model"), wanted: ("done", "model"), other: ("open", None)})
+        self.do("request_close", {"id": other})
         self.assertEqual((got["assistant"]["name"], got["assistant"]["model"], got["models"]), ("OpenAI", "gpt-6.2-sol" if "gpt-6.2-sol" in got["models"] else "test-1", ["test-1"]))
         with mock.patch.object(models, "ask", return_value="## Letter\nDear Acme team,\n\nYou build ships, and I have built three of them in a bottle for the model club.\n\n[name]"):
             r = self.do("request", {"app": a, "kind": "letter"})
             self.app.desk.thread and self.app.desk.thread.join(20)
         data = self.all()
-        self.assertEqual({x["id"]: x["status"] for x in data["requests"]}, {r["id"]: "done", failed: "cancelled"})
+        self.assertEqual({x["id"]: x["status"] for x in data["requests"] if x["id"] not in (failed, wanted)}, {r["id"]: "done", other: "cancelled"})
         self.assertNotIn("sk-test-secret", json.dumps(data))
         old = json.loads(self.ask("/api/app?id=" + a)[1])["old_letters"]
         self.assertEqual([x["text"] for x in old], ["My own letter."])
@@ -156,6 +166,152 @@ class Server(Running):
             self.do("request_run", {"id": r["id"]})
             self.app.desk.thread and self.app.desk.thread.join(20)
         self.assertEqual(self.all()["requests"][0]["result"], "Yes, you can apply.")
+
+    # ------------------------------------------------------------ what happens by itself
+    MATCH = {"company": "Acme", "title": "ML Intern", "region": "EU", "location": "Berlin, Germany", "url": "https://job-boards.greenhouse.io/acme/jobs/12345", "state": "new", "found": "2026-12-22", "kind": "job", "fit": {}}
+    READ = {"title": "ML Intern", "location": "Berlin", "text": "We build ships. You are pursuing a bachelor's degree.", "deadline": ""}
+
+    def wait(self, true):
+        for _ in range(200):
+            if true():
+                return True
+            time.sleep(0.05)
+        return False
+
+    def test_a_saved_posting_is_prepared(self):
+        self.store.add_matches({"m1": self.MATCH, "m2": dict(self.MATCH, company="Birch", url="https://birch.example/2"), "m3": dict(self.MATCH, company="Cedar", url="https://cedar.example/3")})
+        with mock.patch.object(postings, "read", return_value=self.READ), mock.patch.object(postings, "_json", return_value=FORM):
+            a = self.do("match_save", {"id": "m1"})["id"]  # nobody can write: the app does what needs no assistant
+            self.assertTrue(self.wait(lambda: self.store.app(a).get("form")))
+            self.assertEqual((self.store.requests(), [x["a"] for x in self.store.app(a)["answers"]]), ([], ["Yes", "", ""]))
+            self.store.save_profile({"assistant": {"provider": "claude_code"}, "auto": {"saved": False}})
+            self.do("match_save", {"id": "m2"})
+            self.assertEqual(self.store.requests(), [])  # you did not want that
+            self.store.save_profile({"auto": {"saved": True}})
+            with mock.patch.object(models, "ask", return_value="## Letter\nDear Cedar team,\n\nYou build ships, and I have built three of them in a bottle for the model club.\n\n[name]\n## Note\nHere is your letter."):
+                c = self.do("match_save", {"id": "m3"})["id"]
+                self.assertTrue(self.wait(lambda: self.store.requests()[0]["status"] == "done"))
+                self.do("match_save", {"id": "m3"})  # twice is once
+        self.assertEqual([(r["app"], r["kind"], r["by"]) for r in self.store.requests()], [(c, "prepare", "model")])
+        self.assertIn("Nora-Lin_Sample_Cover_Letter.pdf", [f["name"] for f in self.store.files(c)])
+
+    def test_the_bookmark_brings_the_questions(self):
+        a = self.application()
+        found = [{"q": "Why us?", "must": True, "name": "q1"}, {"q": "Do you need a visa for Spain?", "options": ["Yes", "No"], "name": "q2"}, {"q": "I agree to the privacy policy", "agree": True}, {"q": "Cover letter", "file": True}, "nonsense"]
+        got = self.do("form", {"id": a, "found": found, "system": "Ashby"})
+        self.assertEqual(([(x["q"], x["a"]) for x in got["answers"]], got["form"]["letter"], got["form"]["yours"], got["form"]["system"]), ([("Why us?", ""), ("Do you need a visa for Spain?", "No")], "yes", ["I agree to the privacy policy"], "Ashby"))
+        got = self.do("form", {"id": a, "found": [{"q": "Second page?"}], "system": "Ashby"})  # the next page of the same form
+        self.assertEqual(([x["q"] for x in got["answers"]], got["form"]["letter"], got["form"]["yours"]), (["Second page?", "Why us?", "Do you need a visa for Spain?"], "yes", ["I agree to the privacy policy"]))
+        got = self.do("form", {"id": a, "found": [{"q": "When can you start?", "date": True}, {"q": "Until when are you free?", "more": "DD/MM/YYYY"}, {"q": "In one line", "max": 80}]})
+        self.assertEqual([(x["a"], x.get("max")) for x in got["answers"][:3]], [("2027-07-05", None), ("03/10/2027", None), ("", 80)])
+        with self.assertRaisesRegex(AssertionError, "bookmark"):
+            self.do("form", {"id": a})
+
+    def test_a_posting_that_you_bring_yourself(self):
+        text = "We look for a student who trains small models with us. You are enrolled in a bachelor's program and write Python. Please apply by 31 January 2099."
+        a = self.do("app_new", {"fields": {"company": "Acme", "role": "ML Intern", "location": "Berlin, DE", "url": "https://acme.example/jobs/1"}, "text": text})
+        self.assertEqual((a["deadline"], a["fit"]["verdict"]), ("2099-01-31", "open"))
+        self.store.update_app(a["id"], {"deadline": "2099-01-20"})
+        self.assertEqual(self.do("posting", {"id": a["id"], "text": text})["deadline"], "2099-01-20")  # yours stays
+
+    def test_everything_that_is_not_begun(self):
+        first, second = self.application(), self.store.create_app({"company": "Birch", "role": "Intern", "letter": {"title": "Cover letter"}, "deadline": "2099-01-01"})["id"]
+        self.store.update_app(first, {"letter": {"title": "Cover letter"}})
+        self.assertEqual(self.all()["unprepared"], [second, first])
+        self.assertEqual(self.do("prepare_all", {"ids": [first]})["count"], 1)
+        self.assertEqual(self.do("prepare_all")["count"], 1)
+        self.assertEqual([r["app"] for r in self.store.requests()], [second, first])
+        self.assertEqual((self.do("prepare_all")["count"], self.all()["unprepared"]), (0, []))
+        self.do("sent", {"id": first, "date": "2026-12-22"})
+        self.assertEqual({r["app"]: r["status"] for r in self.store.requests()}, {first: "cancelled", second: "open"})
+
+    def test_everything_waits_for_your_sign_in(self):
+        a = self.application()
+        self.store.save_profile({"assistant": {"provider": "claude_code"}})
+        with mock.patch.object(models, "ask", side_effect=models.Problem("You are not signed in to Claude.", sign_in=True)):
+            self.do("request", {"app": a, "kind": "check"})
+            self.app.desk.thread and self.app.desk.thread.join(20)
+        desk = json.loads(self.ask("/api/stamp")[1])["desk"]
+        self.assertEqual((desk["paused"], desk["sign_in"]), ("You are not signed in to Claude.", True))
+        with mock.patch.object(models, "ask", return_value="## Check\nYes, you can apply."):
+            self.do("desk_go")
+            self.assertTrue(self.wait(lambda: self.store.requests()[0]["status"] == "done"))
+        self.assertEqual(self.all()["desk"], {"paused": "", "sign_in": False, "again": False})
+
+    def test_a_pasted_text_sets_a_waiting_request_going(self):
+        a = self.store.create_app({"company": "Acme", "role": "Intern"})["id"]
+        self.store.save_profile({"assistant": {"provider": "claude_code"}})
+        with mock.patch.object(models, "ask", return_value="## Check\nYes, you can apply.") as asked:
+            self.do("request", {"app": a, "kind": "check"})
+            self.app.desk.thread and self.app.desk.thread.join(20)
+            self.assertIn("paste the text", self.store.requests()[0]["problem"])
+            self.assertEqual(asked.call_count, 0)
+            self.do("posting", {"id": a, "text": "We build ships and look for an intern."})
+            self.assertTrue(self.wait(lambda: self.store.requests()[0]["status"] == "done"))
+
+    def test_your_own_changes_to_an_adapted_cv(self):
+        a = self.application()
+        self.assertEqual(self.do("cv_text", {"id": a, "text": "## Projects\r\n### Boat | 2026\r\n- Swims\r\n## Skills\r\nPython"})["pages"], 1)
+        one = json.loads(self.ask("/api/app?id=" + a)[1])
+        self.assertEqual((one["cv_text"], one["own_cv"], one["app"]["cv"], [f["name"] for f in one["files"]]), ("## Projects\n### Boat | 2026\n- Swims\n## Skills\nPython", True, "own", ["Nora-Lin_Sample_CV.pdf", "posting.txt"]))
+        self.assertIn("<h2>Projects</h2>", self.ask("/print?id=%s&what=cv" % a)[1])
+
+    def test_everything_for_the_form_in_one_piece(self):
+        a = self.store.create_app({"company": "Acme", "role": "Intern", "url": "https://jobs.lever.co/acme/01234567-89ab-cdef-0123-456789abcdef", "letter": {"title": "Cover letter"},
+                                   "answers": [{"q": "Why us?", "a": "Because of the boats.", "name": "q1"}, {"q": "A project?", "a": "I built [name it].", "name": "q2"}, {"q": "Your team?", "a": "The one at {company}.", "name": "q3"}, {"q": "Anything else?", "a": ""}]})["id"]
+        self.store.add_cv("CV.pdf", small_pdf(["Nora"]))
+        self.do("app", {"id": a, "changes": {"cv": "CV.pdf"}})
+        self.assertEqual(self.all()["apps"][0]["pack"], ["Nora-Lin_Sample_CV.pdf"])
+        self.store.save_letter(a, "Dear team,\n\nI built [name one thing you built].")
+        got = json.loads(self.ask("/api/package?id=" + a)[1])
+        self.assertEqual((got["internship"], got["app"], got["company"], got["you"]["full_name"], got["letter"]), (1, a, "Acme", "Nora-Lin Sample", ""))  # what has a gap stays here
+        self.assertEqual([(x["name"], x["a"]) for x in got["answers"]], [("q1", "Because of the boats."), ("q3", "The one at Acme.")])
+        self.assertEqual([(x["q"], x["a"]) for x in got["waiting"]], [("A project?", ""), ("Anything else?", "")])
+        self.assertEqual([(f["kind"], f["name"]) for f in got["files"]], [("cv", "Nora-Lin_Sample_CV.pdf")])
+        self.store.save_letter(a, "Dear team,\n\nI built a boat.")
+        self.do("letter_pdf", {"id": a})
+        got = json.loads(self.ask("/api/package?id=" + a)[1])
+        self.assertEqual((got["letter"], [f["kind"] for f in got["files"]], base64.b64decode(got["files"][1]["data"])), ("Dear team,\n\nI built a boat.", ["cv", "letter"], ONE))
+        one, card = json.loads(self.ask("/api/app?id=" + a)[1]), self.all()["apps"][0]
+        self.assertEqual((one["readable"], one["no_ai"], card["form_url"][-6:], card["pack"]), (True, "", "/apply", ["Nora-Lin_Sample_Cover_Letter.pdf", "Nora-Lin_Sample_CV.pdf"]))
+        self.assertEqual(self.ask("/api/package?id=nobody")[0], 400)
+
+    def test_who_could_do_it_on_this_computer(self):
+        with mock.patch.object(models, "program", lambda p: "/bin/x" if p == "antigravity" else ""), mock.patch.dict(models._hands, time=0):
+            self.assertEqual(self.all()["hands"], ["antigravity"])
+            self.app.demo = True
+            self.assertEqual(self.all()["hands"], [])
+
+    def test_a_letter_you_change_gets_its_pdf(self):
+        a = self.application()
+        self.store.update_app(a, {"letter": {"title": "Cover letter"}})
+        self.app.printer.wait = 0
+        self.do("letter", {"id": a, "text": "Dear team,\n\nI built a boat."})
+        self.assertTrue(self.wait(lambda: self.all()["apps"][0]["pdf"] == "ready"))
+
+    def test_signing_in_happens_outside_the_app(self):
+        with mock.patch.object(models, "program", return_value=""):
+            self.assertEqual(self.do("signed_in", {"provider": "claude_code"}), {"there": False, "signed_in": False})
+            with self.assertRaisesRegex(AssertionError, "not installed"):
+                self.do("sign_in", {"provider": "claude_code"})
+        with mock.patch.object(models, "program", return_value="/bin/claude"), mock.patch.object(models, "open_terminal", return_value=True) as opened, mock.patch.object(models, "signed_in", return_value=True):
+            self.do("sign_in", {"provider": "claude_code"})
+            self.assertEqual(self.do("signed_in", {"provider": "claude_code"}), {"there": True, "signed_in": True})
+        self.assertEqual(opened.call_args[0][0], ["/bin/claude", "auth", "login"])
+        with self.assertRaisesRegex(AssertionError, "key"):
+            self.do("sign_in", {"provider": "openai"})
+
+    def test_an_assistant_that_works_beside_you(self):
+        a = self.store.create_app({"company": "50% & \"Co\"", "role": "Intern"})["id"]
+        r = self.do("request", {"app": a, "kind": "fill"})
+        with mock.patch.object(models, "program", lambda p: "/bin/claude" if p == "claude_code" else ""), mock.patch.object(models, "open_terminal", return_value=True) as opened:
+            self.assertEqual(self.do("hand", {"id": r["id"]})["name"], "Claude")
+        cmd, folder = opened.call_args[0][:2]
+        self.assertEqual((cmd[:2], str(folder)), (["/bin/claude", "--chrome"], str(paths.ROOT)))
+        self.assertTrue("Stop before the last button" in cmd[2] and "50 percent & 'Co'" in cmd[2])
+        self.assertFalse([c for c in '"%\n' if c in cmd[2]])
+        with mock.patch.object(models, "program", return_value=""), self.assertRaisesRegex(AssertionError, "Copy the task"):
+            self.do("hand", {"id": r["id"]})
 
     # ------------------------------------------------------------ links, dates, backups
     def test_a_link_fills_in_an_application(self):
@@ -269,7 +425,8 @@ class FirstStart(Running):
 class Demo(Running):
     def test_the_demo_connects_to_nothing(self):
         self.app.demo = True
-        for name, body in (("assistant", {"provider": "codex"}), ("look_up", {"url": "https://example.com"}), ("follow", {"url": "https://example.com"}), ("search", {})):
+        a = self.store.create_app({"company": "Acme"})["id"]
+        for name, body in (("assistant", {"provider": "codex"}), ("look_up", {"url": "https://example.com"}), ("follow", {"url": "https://example.com"}), ("search", {}), ("sign_in", {"provider": "codex"}), ("hand", {"kind": "read"}), ("form", {"id": a})):
             with self.assertRaisesRegex(AssertionError, "demo", msg=name):
                 self.do(name, body)
 

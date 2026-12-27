@@ -231,8 +231,16 @@ def gather(profile, store, emit, clock, companies, early=None, then=None):
     positions, found, used, missed, health = fields.positions(prefs), [], [], [], {}
     lists, on = sources.loaders(profile), {x["id"] for x in sources.catalog(profile) if x["on"]}
     emit("Reading internship lists", 0, len(lists))
-    began = time.time()
-    for (key, name, _), posts, error in Crew(lambda x: x[2](), lists, 6, lambda: clock.over(0.3)):
+    began = time.monotonic()
+
+    def show():
+        """The first postings, although some lists are still loading."""
+        nonlocal early
+        if early and found and len(health) < len(lists) and time.monotonic() - began >= SOON:
+            first, early = early, None
+            first(list(found))
+
+    for (key, name, _), posts, error in Crew(lambda x: x[2](), lists, 6, lambda: clock.over(0.3), idle=show):
         problem = why(error) if error else ""
         health[key] = {"read": len(posts or []), "problem": problem}
         if error:
@@ -241,9 +249,7 @@ def gather(profile, store, emit, clock, companies, early=None, then=None):
             found += posts
             used.append(name)
         emit("Reading internship lists", len(health), len(lists), name)
-        if early and found and len(health) < len(lists) and time.time() > began + SOON:
-            early(list(found))  # the other lists go on loading in the meantime
-            early = None
+        show()
     missed += [name for key, name, _ in lists if key not in health]
     if early:
         early(list(found))

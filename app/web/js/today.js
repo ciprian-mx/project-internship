@@ -1,29 +1,24 @@
 // Today: what to do next, how the week is going, and what is new. Also the page with all tips.
-import { S, act, button, date, days, due, grade, h, head, kept, list, plural, toast, when } from "./core.js";
-import { progress, searchButton, setDone } from "./parts.js";
-import { isOpen, request } from "./assistant.js";
+import { S, act, button, date, days, due, grade, h, head, kept, link, list, load, plural, post, toast, when } from "./core.js";
+import { formButton, isOpened, markSent, progress, searchButton, setDone } from "./parts.js";
+import { isBusy, isOpen, prepareMany, request } from "./assistant.js";
+import { connected, who } from "./connect.js";
 import { gapsInProfile } from "./profile.js";
 
 const stage = { oa: "Do the assessment", interview: "Prepare the interview", offer: "Answer the offer" };
 
-/** What is still missing before an application can go out. */
-export function missing(a) {
-  const out = [];
-  if (!a.role) out.push("find a posting");
-  if (a.gaps) out.push(`fill ${plural(a.gaps, "gap")} in the letter`);
-  else if (a.letter && !a.words) out.push("write the letter");
-  if (!a.cv) out.push("choose a CV");
-  return out;
-}
+const first = (a) => [a.due, a.deadline].filter(Boolean).sort()[0] || "";
+/** Applications with nothing left to do but to send them, the most urgent first. */
+const ready = () => S.d.apps.filter((a) => a.status === "wish" && !a.left.length && !(a.opens > S.d.today) && !(a.fit && a.fit.verdict === "closed" && !a.checked)).sort((x, y) => (first(x) || "9").localeCompare(first(y) || "9") || x.company.localeCompare(y.company));
 
 export function todo() {
-  const items = [];
+  const items = [], done = new Set(ready());
   for (const a of S.d.apps) {
-    const day = [a.due, a.deadline].filter(Boolean).sort()[0] || "";
+    const day = first(a), r = S.d.requests.find((x) => x.app === a.id && x.kind === "prepare" && isBusy(x));
+    if (done.has(a)) continue;
     if (a.status === "wish" && day) {
-      const left = missing(a);
-      const text = [a.opens > S.d.today && `opens on ${date(a.opens)}`, a.next || (left.length ? list(left) : "ready to send")].filter(Boolean).join(", ");
-      items.push({ day, title: a.company, text: `${a.role}: ${text}`, href: `#/app/${a.id}`, deadline: a.deadline === day });
+      const text = [a.opens > S.d.today && `opens on ${date(a.opens)}`, a.next || (r ? `${connected()} prepares it` : a.left.length ? list(a.left) : "ready to send")].filter(Boolean).join(", ");
+      items.push({ day, title: a.company, text: a.role ? `${a.role}: ${text}` : text, href: `#/app/${a.id}`, deadline: a.deadline === day });
     } else if (stage[a.status]) {
       items.push({ day: day || "9999", title: a.company, text: `${stage[a.status]}${a.next ? ": " + a.next : ""}`, href: `#/app/${a.id}`, hot: true });
     }
@@ -36,8 +31,9 @@ export function todo() {
   return items.sort((x, y) => x.day.localeCompare(y.day) || (y.hot ? 1 : 0) - (x.hot ? 1 : 0));
 }
 
-function headline(items) {
+function headline(items, out) {
   const late = items.filter((x) => x.day < S.d.today);
+  if (out.length && !late.some((x) => x.hot)) return out.length === 1 ? `${out[0].company} is ready to send.` : `${out.length} applications are ready to send.`;
   const next = items.find((x) => x.day >= S.d.today && x.day !== "9999");
   if (late.length > 1) return `${late.length} things are late. Start with ${late[0].title}.`;
   if (late.length) return `${late[0].title} is late.`;
@@ -57,15 +53,20 @@ function row(x) {
 
 const open = { later: false };
 
+/** One application that only waits for you to send it. */
+const outgoing = (a) => h("li.todo.out", h("a.what", { href: `#/app/${a.id}` }, h("b", a.company), h("span", [a.role, first(a) && [", ", a.deadline === first(a) ? "it closes " : "you wanted to send it ", due(first(a))]])),
+  h("div.row", a.form_url && formButton(a, isOpened(a) ? "Open it again" : "Open the form", isOpened(a) ? "small" : "small primary"), button("Mark as sent", () => markSent({ ...a }), isOpened(a) ? "small sent" : "small")));
+
 export function render() {
-  const items = todo();
+  const items = todo(), out = ready();
   const groups = [["Late", (n) => n < 0], ["Today and tomorrow", (n) => n >= 0 && n <= 1], ["This week", (n) => n > 1 && n <= 7], ["Coming up", (n) => n > 7 && n <= 16]];
   const later = items.filter((x) => x.day === "9999" || days(x.day) > 16), dated = items.some((x) => x.day !== "9999");
   return h("div.columns",
     h("div",
-      head(headline(items), "", items[0] && items[0].href && items[0].day !== "9999" && h("a.btn.primary", { href: items[0].href }, items[0].task ? "Open the application" : `Continue with ${items[0].title}`)),
+      head(headline(items, out), "", !out.length && items[0] && items[0].href && items[0].day !== "9999" && h("a.btn.primary", { href: items[0].href }, items[0].task ? "Open the application" : `Continue with ${items[0].title}`)),
       h("div.leaf",
         steps(),
+        out.length > 0 && h("section", h("h2", "Ready to send"), h("ul.todos", out.map(outgoing))),
         groups.map(([name, test]) => {
           const rows = items.filter((x) => x.day !== "9999" && test(days(x.day)));
           return rows.length > 0 && h("section", h("h2", name), h("ul.todos", rows.map(row)));
@@ -88,9 +89,10 @@ function steps() {
   if (kept.get("steps") === "hidden") return false;
   const left = gapsInProfile(), searched = (S.d.state.searches || []).length > 0;
   const all = [[S.d.cvs.length > 0, "Add your CV", "The app copies it into every application.", "#/profile/cvs"], [!left.length, "Complete your details", left.length ? `Still open: ${list(left.slice(0, 4))}${left.length > 4 ? " and more" : ""}.` : "", "#/profile/me"],
-    [searched, "Run the first search", S.d.search.running ? "It is running now." : "It takes a few minutes. After that the app searches once a day.", "#/find"], [S.d.apps.length > 0, "Save a posting you like", "The app then prepares letter, CV and answers with you.", "#/find"],
-    [!!(S.d.assistant && S.d.assistant.name), "Connect an assistant, if you want", "ChatGPT, Gemini, Claude or a model on your computer writes the first drafts.", "#/settings/assistant"]];
-  if (all.every((x) => x[0]) || (all.slice(0, 4).every((x) => x[0]) && S.d.apps.some((a) => a.applied))) return false;
+    [searched, "Run the first search", S.d.search.running ? "It is running now." : "It takes a few minutes. After that the app searches once a day.", "#/find"],
+    [!!S.d.helper, "Connect an assistant", "ChatGPT, Claude, Gemini or a model on your computer writes the letters and answers, adapts your CV and makes the files. You can also do without.", "#/settings/assistant"],
+    [S.d.apps.length > 0, "Save a posting you like", S.d.helper ? `${who()} then prepares everything, and you read it and send it.` : "The app then collects what its form asks and what you need for it.", "#/find"]];
+  if (all.every((x) => x[0]) || (all.every((x, i) => x[0] || i === 3) && S.d.apps.some((a) => a.applied))) return false;
   const next = all.findIndex((x) => !x[0]);
   return h("section.steps", h("div.bar-title", h("h2", "First steps"), h("button.link", { type: "button", onclick: () => (kept.set("steps", "hidden"), window.dispatchEvent(new Event("redraw"))) }, "Hide")),
     h("ol", all.map(([ok, name, text, href], i) => h("li", { class: ok ? "ok" : i === next ? "next" : "" }, h("a", { href }, name), !ok && text && h("span", text)))));
@@ -116,17 +118,31 @@ function news() {
   const best = (can.length ? can : fresh).sort((a, b) => (b.rated ? b.rated.total : 0) - (a.rated ? a.rated.total : 0)).slice(0, 3);
   return h("section", h("h2", "New postings"),
     best.length > 0 && h("ul.best", best.map((m) => h("li", grade(m), h("a", { href: `#/find/${m.id}` }, h("b", m.company), h("span", m.title))))),
+    connected() && can.length > 0 && button(best.length === 1 ? `Let ${connected()} prepare it` : `Let ${connected()} prepare these ${best.length}`, () => take(best), "primary"),
     h("p", fresh.length ? [h("a", { href: "#/find" }, `Look at all ${fresh.length}`), can.length ? `. ${can.length} of them ${can.length === 1 ? "is" : "are"} clearly open to you.` : "."] : Object.keys(S.d.matches).length ? "You have looked through everything." : S.d.search.running ? "The best ones show up here when the search is done." : "Nothing yet. The first search takes a few minutes."),
     progress(), h("div", searchButton("")));
 }
 
+/** Saves new postings and leaves them to the assistant. */
+async function take(postings) {
+  for (const m of postings) {
+    const a = await post("match_save", { id: m.id }).catch((e) => toast(e.message, { bad: true }));
+    if (a && (S.d.profile.auto || {}).saved === false) await post("request", { kind: "prepare", app: a.id }).catch(() => 0);
+  }
+  await load();
+  toast(`${connected()} prepares ${list(postings.map((m) => m.company))}.`, { action: () => (location.hash = "#/assistant"), label: "Look" });
+}
+
 function assistant() {
-  const done = S.d.requests.filter((r) => r.status === "done" && (r.done || "") >= S.d.today), rows = [...S.d.requests.filter(isOpen), ...done].slice(0, 3);
-  return rows.length > 0 && h("section", h("h2", "Assistant"), h("ul.requests", rows.map((r) => request(r))));
+  const now = (S.d.desk || {}).request, waiting = S.d.requests.filter(isOpen).reverse(), done = S.d.requests.filter((r) => r.status === "done" && (r.done || "") >= S.d.today), n = S.d.unprepared.length;
+  const rows = [...waiting.filter((r) => r.id === now), ...waiting.filter((r) => r.id !== now), ...done], more = rows.length - 3;
+  if (!rows.length && (n < 2 || S.d.demo)) return false;
+  return h("section", h("h2", "Assistant"), rows.length > 0 && h("ul.requests", rows.slice(0, 3).map((r) => request(r))), more > 0 && h("p", h("a", { href: "#/assistant" }, `${more} more`)),
+    n > 1 && !S.d.demo && [h("p", `${n} applications have no letter yet.`), button(`Leave them to ${who()}`, prepareMany)]);
 }
 
 // ---------------------------------------------------------------- tips
-const about = (x) => [h("p", x.text), x.link && h("p", h("a", { href: x.link, target: "_blank", rel: "noreferrer" }, x.link_text || x.link.replace(/^https?:\/\/(www\.)?/, "").split("/")[0]))];
+const about = (x) => [h("p", x.text), x.link && h("p", link(x.link, x.link_text || x.link.replace(/^https?:\/\/(www\.)?/, "").split("/")[0]))];
 const plan = async (x) => { if (await act("task", { fields: { title: x.title, due: x.due || "" } })) toast("It is on the Today page."); };
 function tip() {
   const x = S.d.ideas.find((i) => !i.done);

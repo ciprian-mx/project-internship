@@ -8,6 +8,7 @@ import * as profile from "./profile.js";
 import * as settings from "./settings.js";
 import * as assistant from "./assistant.js";
 import * as setup from "./setup.js";
+import { takeQuestions } from "./form.js";
 import { jumpTo, newApplication, progress } from "./parts.js";
 
 const VIEWS = { today, find, applications, app: workspace, profile, settings, assistant, tips: today.tips };
@@ -34,18 +35,18 @@ function nav() {
 
 function warn() {
   const p = (S.d && S.d.problems) || [];
-  fill(notice, !S.online && h("p", "The app is not running. Start it again, this page reconnects by itself."), S.online && p.map((x) => h("p", x)), S.d && S.d.demo && h("p.calm", "This is the demo with made-up data. Your changes are not kept."));
+  fill(notice, !S.online && h("p", "The app is not running. Start it again, this page reconnects by itself."), S.online && p.map((x) => h("p", x)), S.online && S.d && !S.d.setup && assistant.held(), S.d && S.d.demo && h("p.calm", "This is the demo with made-up data. Your changes are not kept."));
 }
 
 const typing = () => view.contains(document.activeElement) && document.activeElement.matches("input:not([type=checkbox], [type=radio]), textarea");
 
-/** From the button in your bookmarks bar: #/add/link/title. The link is only opened when you press “Read the link”. */
+/** From the button in your bookmarks bar: #/add/link/title/text. The link is only opened when you press “Read the link”, and nothing is saved before you press “Add”. */
 function added() {
-  const m = location.hash.match(/^#\/add\/([^/]*)\/?(.*)/);
+  const m = location.hash.match(/^#\/add\/([^/]*)\/?([^/]*)\/?(.*)/);
   if (!m || S.d.setup) return;
   const text = (x) => { try { return decodeURIComponent(x); } catch { return ""; } };
   history.replaceState(null, "", "#/applications");
-  if (/^https?:\/\//.test(text(m[1]))) setTimeout(() => newApplication({ url: text(m[1]), title: text(m[2]).split(/ [|–—-] /)[0] }));
+  if (/^https?:\/\//.test(text(m[1]))) setTimeout(() => newApplication({ url: text(m[1]), title: text(m[2]), text: text(m[3]) }));
 }
 
 /** Draws the current page. After a change of data it waits until you have left a text field. */
@@ -80,11 +81,17 @@ function draw(force) {
   shown = key;
 }
 
-onData(() => draw());
+onData(() => (draw(), S.d.setup || assistant.news()));
 window.addEventListener("hashchange", () => S.d && draw(true));
 window.addEventListener("redraw", () => draw(true));
 view.addEventListener("focusout", () => setTimeout(() => stale && !typing() && draw(), 150));
 window.addEventListener("beforeunload", (e) => workspace.busy() && e.preventDefault());
+
+/** What the bookmark copied in a form: you can paste it anywhere in the app. */
+document.addEventListener("paste", (e) => {
+  const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
+  if (S.d && !S.d.setup && /^\{"internship":/.test(text)) e.preventDefault(), takeQuestions(text, workspace.current());
+});
 
 document.addEventListener("keydown", (e) => {
   if (!S.d || S.d.setup || setup.running()) return;
@@ -94,14 +101,24 @@ document.addEventListener("keydown", (e) => {
   if (v.key) v.key(e);
 });
 
+/** The assistant went one step further: only what shows it is drawn again. */
+function working() {
+  if (S.d.setup || !rail.isConnected) return;
+  document.querySelectorAll(".slip").forEach((el) => S.d.byId[el.dataset.app] && el.replaceWith(assistant.slip(S.d.byId[el.dataset.app], el.dataset.alone)));
+  rail.querySelector(".status").replaceWith(assistant.status());
+  warn();
+  if (["assistant", "today", "applications"].includes(route()[0]) && !typing()) draw();
+}
+
 /** Looks every few seconds whether a file changed, for example because an assistant wrote a letter. */
 async function watch() {
   try {
     const r = await get("/api/stamp"), back = !S.online;
     S.online = true;
     if (!S.d) return await load();
-    const was = S.d.search;
+    const was = S.d.search, desk = JSON.stringify(S.d.desk);
     S.d.search = r.search;
+    if (S.d.desk && r.desk) S.d.desk = r.desk;
     if (was.running && !r.search.running) {
       await load();
       const s = (S.d.state.searches || [])[0];
@@ -114,10 +131,11 @@ async function watch() {
       const line = document.querySelector(".find .reading");
       if (line) line.replaceWith(find.reading());
     }
+    if (desk !== JSON.stringify(S.d.desk)) working();
   } catch (e) {
     if (e.offline && S.online) (S.online = false), S.d && warn();
   } finally {
-    setTimeout(watch, document.hidden ? 8000 : S.d && S.d.search.running ? 1000 : 2500);
+    setTimeout(watch, document.hidden ? 8000 : S.d && (S.d.search.running || (S.d.desk || {}).steps) ? 1000 : 2500);
   }
 }
 

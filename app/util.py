@@ -43,11 +43,13 @@ class Crew:
     """Works through a list with a few threads: iterate over it to get (item, result, error) as they finish.
 
     After over() has become true nothing new begins, and what still runs a few seconds later is left behind.
-    So one site that never answers does not hold up the rest, and neither does it when the program ends."""
+    So one site that never answers does not hold up the rest, and neither does it when the program ends.
+    idle() is called again and again while nothing has finished."""
 
-    def __init__(self, work, items, workers, over=None, grace=4):
+    def __init__(self, work, items, workers, over=None, grace=4, idle=None):
         items = list(items)
         self.work, self.over, self.grace, self.end, self.todo, self.done = work, over or (lambda: False), grace, 0, queue.Queue(), queue.Queue()
+        self.idle = idle or (lambda: None)
         for x in items:
             self.todo.put(x)
         self.threads = [threading.Thread(target=self._run, daemon=True) for _ in range(min(workers, len(items)))]
@@ -79,6 +81,7 @@ class Crew:
             except queue.Empty:
                 if self.finished() and self.done.empty():
                     return
+                self.idle()
 
 
 def is_date(value):
@@ -193,8 +196,22 @@ def write_json(path, obj):
     write_text(path, json.dumps(obj, ensure_ascii=False, indent=1) + "\n")
 
 
+def patient(action):
+    """Runs something that reads a file. On Windows a file that is being replaced is closed to everybody else for a moment."""
+    for wait in (0.02, 0.05, 0.1, 0.2, 0.4):
+        try:
+            return action()
+        except PermissionError:
+            time.sleep(wait)
+    return action()
+
+
 def read_text(path, default=""):
     try:
-        return Path(path).read_text(encoding="utf-8-sig")
+        return patient(lambda: Path(path).read_text(encoding="utf-8-sig"))
     except FileNotFoundError:
         return default
+
+
+def read_bytes(path):
+    return patient(Path(path).read_bytes)

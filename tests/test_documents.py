@@ -1,8 +1,13 @@
+import os
 import unittest
+from unittest import mock
 
 from app import documents
+from app.store import StoreError
 from app.util import write_bytes
 from tests.helpers import WithStore
+
+ONE, TWO = b"%PDF-1.4 /Type /Page %%EOF", b"%PDF-1.4 /Type /Page /Type /Page %%EOF"
 
 
 class Documents(WithStore):
@@ -32,9 +37,10 @@ class Documents(WithStore):
         p = self.store.profile()
         rows = {r["label"]: r for g in documents.copy_sheet(p, self.store.create_app({"company": "Acme"}), [], documents.load_messages()) for r in g["rows"]}
         self.assertEqual((rows["Website"]["value"], rows["Website"]["alt"]), ("https://www.example.com/me/", ["example.com/me"]))
-        self.assertEqual(documents.contact_lines(p["person"]), ["+34 600 000 000  |  nora@example.com  |  example.com/me"])
+        self.assertEqual(documents.contact_lines(p["person"]), [[("+34 600 000 000", ""), ("nora@example.com", "mailto:nora@example.com"), ("example.com/me", "https://www.example.com/me/")]])
         long = dict(p["person"], linkedin="https://www.linkedin.com/in/nora-lin-sample-0123456789", github="https://github.com/nora-lin-sample")
-        self.assertEqual(documents.contact_lines(long), ["+34 600 000 000  |  nora@example.com  |  example.com/me", "linkedin.com/in/nora-lin-sample-0123456789  |  github.com/nora-lin-sample"])
+        self.assertEqual([[text for text, _ in row] for row in documents.contact_lines(long)],
+                         [["+34 600 000 000", "nora@example.com", "example.com/me"], ["linkedin.com/in/nora-lin-sample-0123456789", "github.com/nora-lin-sample"]])
         self.assertEqual(documents.contact_lines({}), [])
 
     def test_cv_copy_has_a_neutral_name(self):
@@ -61,7 +67,56 @@ class Documents(WithStore):
         a = self.store.create_app({"company": "Acme", "letter": {"title": "Cover letter"}})
         page = documents.letter_html(self.store.profile(), a, "Dear <team>,\n\nHello")
         self.assertIn("Dear &lt;team&gt;,", page)
+        self.assertIn('<a href="mailto:nora@example.com">nora@example.com</a>', page)
         self.assertEqual(documents.letter_name(self.store.profile(), a), "Nora-Lin_Sample_Cover_Letter.pdf")
+
+    def test_the_date_speaks_the_language_of_the_letter(self):
+        for text, code, day in (("Dear Acme team,", "en", "3 March 2027"), ("Sehr geehrte Damen und Herren,", "de", "3. März 2027"), ("Madame, Monsieur,", "fr", "3 mars 2027"), ("Estimado equipo de Acme:", "es", "3 de marzo de 2027"), ("", "en", "3 March 2027")):
+            self.assertEqual((documents.language(text), documents.day_in(code, "2027-03-03")), (code, day))
+
+    def test_what_the_pdf_of_a_letter_needs(self):
+        a = self.store.create_app({"company": "Acme", "letter": {"title": "Cover letter"}})
+        state = lambda: documents.letter_pdf(self.store, self.store.app(a["id"]))
+        self.assertEqual(state(), "")
+        self.store.save_letter(a["id"], "Dear team,\n\nI built [name one thing you built].")
+        self.assertEqual(state(), "gaps")
+        self.store.save_letter(a["id"], "Dear team,\n\nI built a boat.")
+        self.assertEqual(state(), "missing")
+        with mock.patch.object(documents, "print_pdf", return_value=ONE):
+            name = documents.make_letter_pdf(self.store, a["id"])
+        self.assertEqual(state(), "ready")
+        letter = self.store.app_dir(a["id"]) / "letter.md"
+        later = (self.store.app_dir(a["id"]) / name).stat().st_mtime + 5
+        os.utime(letter, (later, later))
+        self.assertEqual(state(), "old")
+        self.store.update_app(a["id"], {"letter": {"title": "Message to the hiring team"}})
+        self.assertEqual(state(), "")  # you copy a message, nobody uploads it
+
+    def test_a_cv_from_text(self):
+        text = "## Projects\n### Keyword spotting | Example University | https://example.com/spotter | 2026\n- Error rate from 9% to 4%,\n  on a phone\n- **Python** and <C>\n\n## Skills\nLanguages: Python, C\n---\nSwims."
+        self.assertEqual(documents.cv_lines(text), [("section", "Projects"), ("entry", "Keyword spotting | Example University | https://example.com/spotter | 2026"), ("point", "Error rate from 9% to 4%, on a phone"),
+                                                    ("point", "**Python** and <C>"), ("section", "Skills"), ("line", "Languages: Python, C"), ("line", "Swims.")])
+        page = documents.cv_html(self.store.profile(), text)
+        for part in ("<h1>Nora-Lin Sample</h1>", "<h2>Projects</h2>", "<time>2026</time>", '<a href="https://example.com/spotter">example.com/spotter</a>', "<b>Python</b> and &lt;C&gt;", "<b>Languages:</b> Python, C", '<p class="line">Swims.</p>'):
+            self.assertIn(part, page)
+        self.assertEqual((page.count("<ul>"), page.count("</ul>"), page.count("<li>")), (1, 1, 2))
+
+    def test_a_cv_for_one_application(self):
+        a, text = self.store.create_app({"company": "Acme"}), "## Projects\n### Boat | 2026\n- Swims\n## Skills\nPython"
+        folder, sizes = self.store.app_dir(a["id"]), []
+        real = documents.cv_html
+
+        def page(profile, text, size=10):
+            sizes.append(size)
+            return real(profile, text, size)
+        with mock.patch.object(documents, "print_pdf", side_effect=[TWO, ONE, ONE]), mock.patch.object(documents, "cv_html", page):
+            self.assertEqual(documents.make_cv_pdf(self.store, a["id"], text), 1)
+            self.assertEqual(sizes, [10, 9.6])  # smaller until it fits on one page
+            documents.make_cv_pdf(self.store, a["id"], text + "\nC++")
+        self.assertEqual((self.store.app(a["id"])["cv"], (folder / "Nora-Lin_Sample_CV.pdf").read_bytes(), (folder / "own_cv.md").read_text(encoding="utf-8")), ("own", ONE, text + "\nC++"))
+        self.assertEqual(sorted(p.suffix for p in self.store.path("trash", "files").rglob("*own_cv*")), [".md", ".pdf"])  # the earlier one
+        with self.assertRaisesRegex(StoreError, "no CV in this text"):
+            documents.make_cv_pdf(self.store, a["id"], "Sorry, I cannot do this.")
 
 
 if __name__ == "__main__":

@@ -1,20 +1,20 @@
 # Assistants
 
-The app does its own searching, reading and scoring without any AI. An assistant adds drafts: the letter, answers to a form's questions, advice for your CV, a second opinion on a posting, questions for an interview. There are three ways to use one. You can change at any time, and requests that wait stay where they are.
+The app does its own searching, reading and scoring without any AI. An assistant writes: the letter, a CV for this posting, answers to a form's questions, a second opinion, questions for an interview. There are three ways to use one. You can change at any time, and requests that wait stay where they are.
 
 ## 1. The app asks a model by itself
 
-Open Settings, Assistant, choose one and press Connect. The app asks it one short question and saves the connection only when the answer comes.
+Open Settings, Assistant, choose one and press Connect. If you are not signed in to it yet, the maker's own sign-in page opens first. The app asks it one short question and saves the connection only when the answer comes.
 
 ![Settings, Assistant: the models that can be connected](images/assistant.png)
 
-**With a plan you already have.** The app uses the maker's own program on your computer, so there is no key and no extra bill. Install it and sign in once in a terminal:
+**With a plan you already have.** The app uses the maker's own program on your computer, so there is no key and no extra bill. Install it and press Connect. If the button cannot sign you in, do it once in a terminal:
 
 | Plan | Program | Sign in with |
 | --- | --- | --- |
 | ChatGPT | [Codex](https://developers.openai.com/codex/cli) | `codex login` |
-| Google account | [Antigravity](https://antigravity.google/docs/cli/install) | `agy` |
-| Claude | [Claude Code](https://code.claude.com/docs/en/setup) | `claude` |
+| Google account | [Antigravity](https://antigravity.google/docs/cli/install) | `agy login` |
+| Claude | [Claude Code](https://code.claude.com/docs/en/setup) | `claude auth login` |
 
 The desktop programs of the same makers are something else: the app needs the command line version.
 
@@ -22,13 +22,37 @@ The desktop programs of the same makers are something else: the app needs the co
 
 **With a model on your computer.** Install [Ollama](https://ollama.com/download) or [LM Studio](https://lmstudio.ai/download) and load a model there. Nothing leaves the computer, but letters are weaker than from a large model.
 
+### Leave it to your assistant
+
+"Leave it to Claude", or whatever yours is called, stands on every application. The app then reads the posting and the form, asks the model for the letter, the answers and, if you want, a CV for this posting, checks what comes back and makes the PDF files. You see each step while it happens and can stop it. "Ask for something else" is for a single part, or for a wish such as "mention my robotics project".
+
+Under Settings, Assistant, you choose what goes without asking:
+
+- **Prepare what I save.** Every posting that you save gets its letter, CV and answers right away.
+- **Adapt my CV to every posting.** It picks and reorders what is in your CV and adds nothing. Otherwise it takes the version that fits best.
+- **New postings that it picks and prepares each day.** After the daily search it takes the best ones that are clearly open to you.
+
+![Settings, Assistant: what it does by itself](images/by-itself.png)
+
+The app has to be open for this. When your plan reaches its limit, everything waits and goes on by itself later. When a job site does not answer, the app tries it again every half hour, four times at most.
+
+### What is left for you
+
+When it is done, the page of the application says "Ready to send" or lists what only you can do:
+
+- a gap in the letter, because your documents do not say it
+- a number or a name that is in none of your documents: correct it, or press "It is right"
+- a question of the form that speaks to an AI, or that nobody but you can answer
+
+Some companies ask for applications that are written without AI. The app shows the sentence and leaves those to you.
+
 ## 2. You copy and paste
 
-Press "Ask the assistant" on an application and then "Copy the question". It holds the posting, your CV, your letter so far and the rules. Paste it into any chat, copy the whole answer and paste it back. The app puts the letter, the answers and the notes where they belong.
+Without a connection, press "Leave it to an assistant" or "Ask for something else" on an application and then "Copy the question". It holds the posting, your CV, your letter so far and the rules. Paste it into any chat, copy the whole answer and paste it back. The app puts the letter, the answers and the notes where they belong and makes the PDF.
 
 ## 3. An assistant works in this folder
 
-Codex, Antigravity, Claude Code and Cursor can open the folder of the app. They read [AGENTS.md](../AGENTS.md), which explains the commands and the rules. Write "do my requests". In the Claude desktop app, open a chat, choose "Add folder" in the + menu and pick this folder. This is the only way for two kinds of requests that need a browser: filling in a form together with you, and reading postings on sites that refuse programs.
+Codex, Antigravity, Claude Code and Cursor can open the folder of the app. They read [AGENTS.md](../AGENTS.md), which explains the commands and the rules. Write "do my requests". In the Claude desktop app, open a chat, choose "Add folder" in the + menu and pick this folder. Two kinds of requests need this way, because they need a browser: filling in a form together with you, and reading postings on sites that refuse programs. If Codex, Antigravity or Claude Code is on your computer, "Do it with" opens it in this folder with the task.
 
 An assistant in the folder sees everything in `private/`, your name included. The other two ways send only what a request needs.
 
@@ -37,9 +61,9 @@ An assistant in the folder sees everything in `private/`, your name included. Th
 | Assistant | You |
 | --- | --- |
 | Find out whether you can apply | Decide whether you want to |
-| Draft the letter and the answers | Fill the yellow gaps, change what does not sound like you |
-| Suggest changes to the CV | Check that every line is true |
-| Fill in the form with you, if you ask | Sign in, attach files, read everything, press Submit |
+| Write the letter and the answers | Fill the yellow gaps, change what does not sound like you |
+| Adapt the CV to the posting | Check that every line is true |
+| Fill in the form with you, if you ask | Sign in, read everything, press Submit |
 
 ## Every day by itself
 
@@ -49,10 +73,10 @@ While the app is open it searches once a day. For a computer that is on but wher
 python -m app routine
 ```
 
-It searches, lets the connected model do what is waiting, saves a backup and prints what is new and due.
+It searches, picks and prepares as many new postings as you have set, lets the connected model do what is waiting, saves a backup and prints what is new and due.
 
 If your assistant has scheduled tasks and can open this folder, this text is a good start:
 
-> Every evening, work in my internship folder and follow its AGENTS.md. Do the open requests (python3 -m app requests). If there was no search today, run python3 -m app search --minutes 2. Then tell me in a few lines what is due in the next seven days and which new postings fit best (python3 -m app matches). Do not send, submit or delete anything.
+> Every evening, work in my internship folder and follow its AGENTS.md. Run python3 -m app routine --minutes 2, then do the open requests (python3 -m app requests). Then tell me in a few lines what is ready to send, what is due in the next seven days and which new postings fit best (python3 -m app matches). Do not send, submit or delete anything.
 
 Your computer has to be on and online at that time, because the folder is on it. If you also connect your mail, the assistant can look for answers from companies and update the stages. Ask it to only read.

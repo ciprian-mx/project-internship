@@ -1,6 +1,6 @@
 # Internship CRM
 
-A small app that finds internships, checks whether you can really apply, and keeps everything for an application in one place: the posting, the letter, the right CV and every answer a form asks for, ready to copy.
+A small app that finds internships, checks whether you can really apply, and prepares the whole application: the letter as a PDF, the right CV and an answer to every question of the form. You read it, change what you like and send it.
 
 It is made for students in any field, from software to architecture to law. It runs on your own computer. There is no account and no server, and nothing to install besides Python. Your data stays in one folder that Git never publishes.
 
@@ -29,13 +29,21 @@ To look around first, run `python -m app --demo`. It opens the app with made-up 
 
 ![The Find page: postings sorted by fit, with the parts of the score](docs/images/find.png)
 
-**Keeps one page per application, in four steps.** Posting, letter, CV, form. The letter shows its open gaps in yellow and becomes a PDF in one click. The CV gets a neutral file name. For the form there is a copy sheet: phone in three formats, university, grade, availability, work permit for that country and your answers. Press a line and it is copied. "Keep it on top" holds the sheet above other windows while you fill in the form (Chrome and Edge).
+**Prepares the application when you save a posting.** With an [assistant](#connect-an-assistant) connected, it does this by itself, one application after the other:
 
-![One application: the letter with gaps to fill](docs/images/application.png)
+1. It reads the posting and the questions of the form.
+2. It answers what your profile already says, such as when you can start.
+3. It chooses the CV that fits best, or adapts it to the posting if you want that.
+4. It writes the letter and makes the PDF.
+5. It drafts the answers to the open questions.
 
-**Drafts with the AI model of your choice, or without one.** See [below](#connect-an-assistant).
+The page of the application then says "Ready to send", or lists what only you can do: a gap in the letter, a number that is in none of your documents, a question about yourself. Without an assistant the app still does steps 1 and 2 and chooses the CV when that is clear.
 
-It never sends an application and never signs you in anywhere. You press Submit yourself.
+![One application, ready to send: the letter as a PDF, the CV and the answers](docs/images/application.png)
+
+**Fills in the form.** A bookmark puts your details and answers into the open form and attaches the PDF files. It leaves consent boxes and personal questions, such as gender, to you. For forms where that does not work there is a sheet to copy from, which can stay on top of other windows (Chrome and Edge).
+
+It never sends an application and never signs you in anywhere. You read everything and press Submit yourself.
 
 ## Choose what it looks for
 
@@ -53,7 +61,7 @@ You can set:
 
 ## Connect an assistant
 
-The app works without any AI. If you want drafts of letters, advice for your CV, answers to a form's questions or a second opinion on a posting, choose one of these under Settings, Assistant:
+The app works without any AI. With an assistant it writes letters, adapts your CV, answers the questions of a form and gives a second opinion on a posting. Choose one of these under Settings, Assistant:
 
 | What you have | How it works |
 | --- | --- |
@@ -63,7 +71,9 @@ The app works without any AI. If you want drafts of letters, advice for your CV,
 | Any chat | "Copy the question" gives you the complete text for ChatGPT, Gemini, Claude or another chat. Paste the answer back and the app puts it in its place. |
 | An assistant that works in folders | Open this folder in Codex, Antigravity, Claude Code or Cursor and write "do my requests". It follows [AGENTS.md](AGENTS.md). |
 
-Before a question goes to a model, the app takes out your name, address, phone number, email, birthday and links. "See what is sent" shows the exact text. A draft that contains a number which is neither in your CV nor in the posting gets a warning. [More about assistants](docs/assistants.md)
+Then press "Leave it to ChatGPT", or whatever yours is called, on any application. In the same place you choose how much goes by itself: prepare every posting that you save, adapt the CV to each one, and pick a few new postings every day and prepare them.
+
+Before a question goes to a model, the app takes out your name, address, phone number, email, birthday and links. "See what it is asked" shows the exact text. When a draft has a number or a name that is in none of your documents, the app asks you to check it. [More about assistants](docs/assistants.md)
 
 ## When a posting stays "Not read yet"
 
@@ -90,7 +100,7 @@ python -m app                 open the app
 python -m app search          look for new internships now
 python -m app status          what is due and what is new
 python -m app matches         new postings, the best fit first
-python -m app show ID         everything about one application
+python -m app show ID         everything about one application, and what is left to do
 python -m app routine         search, let the connected model work, save a backup: for a daily task
 python -m app --help          all commands
 ```

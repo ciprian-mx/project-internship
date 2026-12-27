@@ -73,10 +73,16 @@ class Search(WithStore):
         self.assertEqual(len(self.store.matches()), 4)
 
     def test_the_slowest_list_holds_up_nothing(self):
+        for soon in (0, 0.4):  # with 0.4 the quick list is read long before the first postings are due, and only waiting is left
+            with self.subTest(soon=soon):
+                self.setUp()
+                self.slow_list(soon)
+
+    def slow_list(self, soon):
         shown = threading.Event()
         real = self.store.add_matches
         lists = [("quick", "Quick", lambda: self.posts), ("slow", "Slow", lambda: shown.wait(10) and [posting("Wharf", "Software Engineer Intern", "Lyon, France", 6, text=LONG)])]
-        with mock.patch.object(sources, "loaders", return_value=lists), mock.patch.object(sources, "read_boards", return_value=([], {}, [], [])), mock.patch.object(search, "SOON", 0), \
+        with mock.patch.object(sources, "loaders", return_value=lists), mock.patch.object(sources, "read_boards", return_value=([], {}, [], [])), mock.patch.object(search, "SOON", soon), \
                 mock.patch.object(postings, "read", side_effect=postings.Unreadable("the site answered 403")), mock.patch.object(self.store, "add_matches", side_effect=lambda new: (real(new), shown.set())):
             search.run(self.store)
         self.assertEqual(sorted(m["company"] for m in self.store.matches().values()), ["Buoy", "Harbour", "Quay", "Wharf"])  # the slow one came after the first postings were there

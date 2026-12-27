@@ -1,8 +1,9 @@
-// One application as a folder with four sheets: the posting, the letter, the CV and the form. Then it is sent.
-import { GAP, S, act, button, clock, copy, date, dialog, due, facts, field, fill, fitParts, get, h, link, load, marked, plural, post, reasons, tabs, toast, upload, verdict } from "./core.js";
-import { chooseFile, dropZone, markSent, removeApplication, sameCompany, setDone, size, stagePick } from "./parts.js";
-import { ask, connected, request } from "./assistant.js";
-import { float, sheet } from "./sheet.js";
+// One application as a folder with four sheets: the posting, the letter, the CV and the form. Then it is sent. The slip on top says how far it is.
+import { GAP, S, act, button, choice, clock, copy, date, dialog, due, facts, field, fill, fitParts, get, h, link, list, load, marked, plural, post, reasons, spots, tabs, toast, upload, verdict } from "./core.js";
+import { chooseFile, markSent, removeApplication, sameCompany, setDone, stagePick } from "./parts.js";
+import { ask, isBusy, isOpen, leave, request, slip, WRITES } from "./assistant.js";
+import { who } from "./connect.js";
+import { form, openQuestions } from "./form.js";
 
 const STEPS = ["posting", "letter", "cv", "form"];
 let W = null; // {id, step, d: answer of /api/app, el: parts of the page, letter: editor}
@@ -12,7 +13,7 @@ export const busy = () => W && W.letter && W.letter.dirty();
 export const current = () => W && W.id;
 
 export function render([id, step]) {
-  const el = { top: h("div"), steps: h("div.packet"), posting: h("section"), letter: h("section.letter"), cv: h("section"), form: h("div.form-step"), next: h("div.row.end"), side: h("aside") };
+  const el = { top: h("div"), steps: h("div.packet"), posting: h("section"), letter: h("section.letter"), cv: h("section"), form: h("section"), next: h("div.row.end"), side: h("aside") };
   W = { id, step: STEPS.includes(step) ? step : "", d: null, el, letter: null };
   const root = h("div", el.top, el.steps, h("div.columns.work", h("div.leaf", el.posting, el.letter, el.cv, el.form, el.next), el.side));
   update().catch((e) => fill(el.top, h("p.empty", e.message, " ", h("a", { href: "#/applications" }, "All applications"))));
@@ -29,16 +30,25 @@ export async function update() {
   const a = d.app, changed = (...keys) => !before || keys.some((k) => JSON.stringify(before[k]) !== JSON.stringify(d[k]));
   document.title = `${a.company} | Internships`;
   w.step = w.step || firstOpen();
+  const now = JSON.stringify([S.d.requests.filter((r) => r.app === w.id && isOpen(r)).map((r) => [r.id, r.status, r.problem]), who()]), asked = w.asked !== now;
+  w.asked = now;
   top();
   if (!before) letter();
   else if (before.letter.hash !== d.letter.hash) w.letter ? w.letter.changedOnDisk(d.letter) : letter();
-  else if (!!before.app.letter !== !!a.letter || before.app.status !== a.status || (!w.letter && changed("app"))) letter();
+  else if (!!before.app.letter !== !!a.letter || before.app.status !== a.status || (!w.letter && (asked || changed("app")))) letter();
+  if (w.letter) w.letter.state(), asked && w.letter.asked();
   if (changed("app", "posting")) posting();
-  if (changed("app", "files", "own_cv")) cv();
-  if (changed("app", "files", "sheet")) form();
+  if ((asked || changed("app", "files", "own_cv", "cv_text")) && !typingIn(w.el.cv)) cv();
+  if ((asked || changed("app", "files", "sheet", "no_ai")) && !typingIn(w.el.form)) fill(w.el.form, form(d));
   side(before);
   go(w.step);
 }
+const typingIn = (el) => el.contains(document.activeElement) && document.activeElement.matches("textarea, input:not([type=search], [type=checkbox], [type=radio])");
+/** What the assistant is asked to write for this application at the moment. */
+const writing = (...kinds) => S.d.requests.find((r) => r.app === W.id && kinds.includes(r.kind) && isBusy(r));
+
+/** That it is being written, or that this has to wait. */
+const underway = (what, then) => (S.d.desk.paused ? h("p.soft", `${who()} ${what} as soon as it can go on.`) : h("p.busy", `${who()} ${what}. ${then}`));
 
 /** Shows one step. */
 export function go(step) {
@@ -54,18 +64,20 @@ const NAMES = { posting: "Posting", letter: "Letter", cv: "CV", form: "Form" };
 function firstOpen() {
   const a = W.d.app;
   if (a.status !== "wish" || !((a.fit && a.fit.verdict === "open") || a.checked)) return "posting";
-  return (a.letter || a.words) && (!a.words || a.gaps) ? "letter" : !a.cv ? "cv" : "form";
+  return (a.letter || a.words) && (!a.words || a.gaps || a.doubts.letter) ? "letter" : !a.cv || a.doubts.cv ? "cv" : "form";
 }
 
 const change = (changes, log) => act("app", { id: W.id, changes, log });
+/** You looked at what the app could not find in your sources, and it is right. */
+export const confirmed = (part) => change({ check: { ...W.d.app.check, [part]: [] } }, `You confirmed ${list(W.d.app.doubts[part])}`);
 
 function top() {
   const a = W.d.app, open = a.status === "wish";
   fill(W.el.top, h("header.head", h("div", h("h1", a.company), h("p.where", h("b", a.role || "No role yet"), a.location && `, ${a.location}`),
     open && (a.due || a.deadline || a.opens > S.d.today) && h("p", a.opens > S.d.today && ["Opens on ", h("b", date(a.opens)), ". "], a.due && ["Send it ", due(a.due), ". "], a.deadline && ["It closes on ", h("b", date(a.deadline)), "."]),
     !open && a.applied && h("p", `Sent on ${date(a.applied)}.`)),
-  h("div.row", stagePick(a), a.url && link(a.url, "Open the posting", { class: "btn" }), button("Details", more, "", { "aria-haspopup": "dialog" }), open && button("Mark as sent", () => markSent({ ...a }), "sent"))),
-  a.next && h("p.next", h("b", "Next: "), a.next), open && sameCompany(a, a.id));
+  h("div.row", stagePick(a), a.url && link(a.url, "Open the posting", { class: "btn" }), button("Details", more, "", { "aria-haspopup": "dialog" }), open && a.left.length > 0 && button("Mark as sent", () => markSent({ ...a })))),
+  slip(a, W.d.no_ai), a.next && h("p.next", h("b", "Next: "), a.next), open && sameCompany(a, a.id));
 }
 
 function more() {
@@ -82,12 +94,13 @@ function more() {
 
 // ---------------------------------------------------------------- the four sheets as tabs, each with what is left to do
 function steps() {
-  const a = W.d.app, v = (a.fit && a.fit.verdict) || "unread", sent = a.status !== "wish", needsLetter = a.letter || a.words;
+  const a = W.d.app, v = (a.fit && a.fit.verdict) || "unread", sent = a.status !== "wish", needsLetter = a.letter || a.words, asks = openQuestions(a).length;
+  const odd = (part) => a.doubts[part] && ["", `Check ${plural(a.doubts[part].length, "point")}`];
   const state = {
     posting: [v === "open" || a.checked ? "ok" : v === "closed" ? "bad" : "", { open: "You can apply", check: a.checked ? "You can apply" : "Check one point", closed: "Closed to you", unread: a.checked ? "You can apply" : "Read it" }[v]],
-    letter: [!needsLetter || (a.words && !a.gaps) ? "ok" : "", !needsLetter ? "Not needed" : !a.words ? "To write" : a.gaps ? `${plural(a.gaps, "gap")} to fill` : "Ready"],
-    cv: [a.cv ? "ok" : "", a.cv ? cvLabel(a.cv) : "Choose one"],
-    form: [sent ? "ok" : "", sent ? "Sent" : "Copy your answers"],
+    letter: (!a.gaps && odd("letter")) || [!needsLetter || (a.words && !a.gaps) ? "ok" : "", !needsLetter ? "Not needed" : !a.words ? "To write" : a.gaps ? `${plural(a.gaps, "gap")} to fill` : "Ready"],
+    cv: odd("cv") || [a.cv ? "ok" : "", a.cv ? cvLabel(a.cv) : "Choose one"],
+    form: (!asks && odd("answers")) || [sent || (!asks && (a.answers || []).length) ? "ok" : "", sent ? "Sent" : asks ? `${plural(asks, "question")} left` : (a.answers || []).length ? "Answers ready" : "Fill it in"],
   };
   fill(W.el.steps, tabs("Steps", STEPS.map((s) => [s, NAMES[s], state[s][1], state[s][0]]), W.step, `#/app/${W.id}/`));
 }
@@ -113,9 +126,10 @@ function posting() {
       if (t && (await act("posting", { id: W.id, text: t }))) close();
     }, "primary")]);
   });
-  fill(W.el.posting, a.kind !== "research" && h("p.verdict-line", { class: (a.fit && a.fit.verdict) || "unread" }, verdict(a)), ...reasons(a), facts(a), fitParts(a),
+  const role = !a.role && field("Which role is it?", "", (v) => change({ role: v.trim() }), { hint: "The letter, the CV and the score depend on it." });
+  fill(W.el.posting, role, a.kind !== "research" && h("p.verdict-line", { class: (a.fit && a.fit.verdict) || "unread" }, verdict(a)), ...reasons(a), facts(a), fitParts(a),
     h("label.check", h("input", { type: "checkbox", checked: !!a.checked, onchange: (e) => change({ checked: e.target.checked }) }), "I read the posting and I can apply"),
-    h("div.row", a.url && read, paste, button(connected() ? `Ask ${connected()} for a second opinion` : "Get a second opinion", () => ask("check", { app: a }))),
+    h("div.row", a.url && read, paste, button(`Ask ${who()} for a second opinion`, () => leave("check", { app: a }))),
     text && h("details", h("summary", "Saved text of the posting"), h("pre", text)));
 }
 
@@ -127,26 +141,32 @@ function letter() {
     const others = S.d.apps.filter((x) => x.id !== W.id && x.words > 40).sort((x, y) => (y.updated || "").localeCompare(x.updated || "")).slice(0, 30);
     const start = async (from) => { if (await act("letter_start", { id: W.id, from })) await update(); };
     const reuse = others.length > 0 && h("select", { "aria-label": "Start from another letter", onchange: (e) => e.target.value && start(e.target.value) }, h("option", { value: "" }, "Start from another letter"), others.map((x) => h("option", { value: x.id }, `${x.company}, ${x.role}`)));
-    return fill(box, h("h2", "Letter"), h("p", a.letter ? "Get a first draft and make it yours. It uses only what is in your CV and leaves a gap where something is missing." : "This application needs no letter."),
-      h("div.row", button(connected() ? `Let ${connected()} write a draft` : "Get a draft from an assistant", () => ask("letter", { app: a }), "primary"), button("Start from the template", () => start("")), reuse,
-        a.letter && button("No letter needed", () => change({ letter: null }))), versions());
+    if (a.letter && writing("prepare", "letter")) return fill(box, h("h2", "Letter"), underway("writes it", "It shows up here, with its PDF, as soon as it is done."), versions());
+    const wish = field("Anything it should mention?", W.wish || "", null, { rows: 2, placeholder: "For example: my robotics project, or why this city", oninput: (e) => (W.wish = e.target.value) }), alone = W.d.no_ai;
+    return fill(box, h("h2", "Letter"), !a.letter ? h("p", "This application needs no letter.") : alone ? h("p", `This company asks for applications that are written without AI: “${alone}” So write this one yourself.`)
+      : h("p", `${who() === "an assistant" ? "An assistant" : who()} reads the posting and your CV, writes the letter and makes the PDF. It uses only what is in your CV and leaves a gap where something is missing.`),
+      a.letter && !alone && a.status === "wish" && wish,
+      h("div.row", a.status === "wish" && !alone && button(a.letter ? `Let ${who()} write it` : `Let ${who()} write one anyway`, async () => { const w = W; if (!a.letter && !(await change({ letter: { title: "Cover letter" } }))) return; if (await leave("letter", { app: a, text: (w.wish || "").trim() })) w.wish = ""; }, a.letter ? "primary" : ""),
+        button("Start from the template", () => start(""), alone ? "primary" : ""), reuse, a.letter && button("No letter needed", () => change({ letter: null }))), versions());
   }
   const status = h("span.status-line", { role: "status" }), counts = h("span.soft"), gapbar = h("div.gapbar"), warning = h("div");
   const back = h("div.back", { "aria-hidden": "true" }), area = h("textarea", { spellcheck: "true", lang: "en", "aria-label": `${(a.letter && a.letter.title) || "Letter"} for ${a.company}`, value: W.d.letter.text });
   let base = W.d.letter.hash, savedText = area.value, timer = 0;
   const w = W;
+  const words = () => w.d.app.doubts.letter || [];
   const paint = () => {
-    fill(back, marked(area.value), "\n");
-    const gaps = area.value.match(GAP) || [], n = (area.value.match(/\S+/g) || []).length;
-    fill(counts, plural(n, "word"));
-    fill(gapbar, gaps.length ? [h("span", `${plural(gaps.length, "gap")} only you can fill`), button("Next gap", nextGap, "small")] : "");
+    const all = spots(area.value, words()), gaps = all.filter((x) => x.gap).length, odd = words().filter((x) => all.some((y) => !y.gap && y.text === x));
+    fill(back, marked(area.value, words()), "\n");
+    fill(counts, plural((area.value.match(/\S+/g) || []).length, "word"));
+    fill(gapbar, gaps > 0 && h("div", h("span", `${plural(gaps, "gap")} only you can fill`), button("Next gap", () => next(true), "small")),
+      odd.length > 0 && h("div", h("span", `Neither your CV nor the posting says ${list(odd)}`), button("Show it", () => next(), "small"), button("It is right", () => confirmed("letter"), "small")));
   };
-  const nextGap = () => {
-    const from = document.activeElement === area ? area.selectionEnd : 0;
-    const all = [...area.value.matchAll(GAP)], m = all.find((x) => x.index >= from) || all[0];
+  const next = (gap) => {
+    if (sheet_.hidden) (w.look = "text"), state();
+    const from = document.activeElement === area ? area.selectionEnd : 0, all = spots(area.value, words()), mine = all.filter((x) => !!x.gap === !!gap), m = mine.find((x) => x.at >= from) || mine[0];
     if (!m) return;
     area.focus({ preventScroll: true });
-    area.setSelectionRange(m.index, m.index + m[0].length);
+    area.setSelectionRange(m.at, m.at + m.text.length);
     back.querySelectorAll("mark")[all.indexOf(m)].scrollIntoView({ block: "center" });
   };
   const save = async (force) => {
@@ -173,23 +193,36 @@ function letter() {
   area.addEventListener("input", () => { paint(); fill(status, "Writing"); clearTimeout(timer); timer = setTimeout(save, 700); });
   area.addEventListener("blur", () => save());
   area.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "s") e.preventDefault(), save(); });
-  const sent = a.status !== "wish", old = h("div", versions());
+  const sent = a.status !== "wish", old = h("div", versions()), sheet_ = h("div.paper", back, area), printed = h("div.printed"), look = h("div"), says = h("p.soft.pdf", { role: "status" }), change_ = h("div.change");
   area.readOnly = sent;
-  W.letter = { dirty: () => area.value !== savedText, changedOnDisk: (disk) => (disk.hash === base ? 0 : area.value === savedText ? take(disk) : conflict()) };
-  const pdf = async (e, anyway) => {
+  const pdf = async (e) => {
     await save();
     e.target.disabled = true;
-    const r = await post("letter_pdf", { id: w.id, gaps: anyway }).catch((x) => ({ error: x.message }));
+    const r = await post("letter_pdf", { id: w.id }).catch((x) => ({ error: x.message }));
     e.target.disabled = false;
     if (r.error) return toast(r.error, { bad: true, action: () => window.open(`/print?id=${w.id}`, "_blank"), label: "Print" });
     await load();
-    toast(`${r.name} is in the folder of this application.`);
+    toast(`${r.name} is ready.`);
   };
-  fill(box, h("div.bar-title", h("h2", (a.letter && a.letter.title) || "Letter"), h("span.row", counts, status)), a.letter && a.letter.note && h("p.soft", a.letter.note), warning, sent && h("p.soft", "Sent, so it is locked. ", button("Unlock", (e) => { area.readOnly = false; e.target.remove(); }, "small")),
-    gapbar, h("div.paper", back, area),
-    h("div.row", button("Copy the text", (e) => { const n = (area.value.match(GAP) || []).length; copy(area.value.trim(), e.target, n ? `Copied, but ${plural(n, "gap is", "gaps are")} still open.` : "The letter is copied."); }, "primary"),
-      button("Make the PDF", pdf), link(`/print?id=${w.id}`, "Print", { class: "btn" }), button(connected() ? `Let ${connected()} improve it` : "Improve it with an assistant", () => ask("letter", { app: a }))), old);
-  paint();
+  /** The text, or the page as the company gets it. */
+  const state = () => {
+    const x = w.d.app, file = w.d.files.find((f) => f.name === w.d.letter_name), ready = x.pdf === "ready" && file, asPdf = w.look === "pdf" && ready, url = file && `/file/app/${w.id}/${encodeURIComponent(file.name)}?v=${file.time}`;
+    fill(look, ready && choice("Look at", [["text", "Text"], ["pdf", "PDF"]], asPdf ? "pdf" : "text", (v) => ((w.look = v), state())));
+    sheet_.hidden = !!asPdf, printed.hidden = !asPdf;
+    if (asPdf && printed.dataset.url !== url) (printed.dataset.url = url), fill(printed, h("iframe", { src: `${url}#toolbar=0&navpanes=0&view=FitH`, title: file.name }));
+    fill(says, ready ? ["The PDF is ready: ", h("a", { href: url, target: "_blank" }, file.name)] : sent || !x.pdf ? "" : x.pdf === "gaps" ? `The PDF is made as soon as the ${x.gaps === 1 ? "gap is" : "gaps are"} filled.` : ["The PDF is made a few seconds after your last change. ", h("button.link", { type: "button", onclick: pdf }, "Make it now")]);
+  };
+  /** One line to have the letter changed, or the news that this is being done. */
+  const asked = () => {
+    if (change_.contains(document.activeElement) && document.activeElement.value) return;
+    const go = async (e) => { e.preventDefault(); const f = e.target.elements.wish, text = f.value.trim(); if (text && (await save(), await leave("letter", { app: a, text }))) f.value = ""; };
+    fill(change_, sent ? "" : writing("prepare", "letter") ? underway("writes a new version", "This one is kept.")
+      : h("form.with", { onsubmit: go }, h("label.field", h("span", who() === "an assistant" ? "What should be different?" : `Tell ${who()} what to change`), h("input", { name: "wish", autocomplete: "off", placeholder: "For example: shorter, and more about the robotics project" })), h("button.btn", "Change it")));
+  };
+  W.letter = { dirty: () => area.value !== savedText, changedOnDisk: (disk) => (disk.hash === base ? 0 : area.value === savedText ? take(disk) : conflict()), state: () => (paint(), state()), asked };
+  fill(box, h("div.bar-title", h("h2", (a.letter && a.letter.title) || "Letter"), h("span.row", counts, status, look)), a.letter && a.letter.note && h("p.soft", a.letter.note), warning, sent && h("p.soft", "Sent, so it is locked. ", button("Unlock", (e) => { area.readOnly = false; e.target.remove(); }, "small")),
+    gapbar, sheet_, printed, says, h("div.row", button("Copy the text", (e) => { const n = (area.value.match(GAP) || []).length; copy(area.value.trim(), e.target, n ? `Copied, but ${plural(n, "gap is", "gaps are")} still open.` : "The letter is copied."); }), link(`/print?id=${w.id}`, "Print", { class: "btn" })), change_, old);
+  paint(), state(), asked();
 }
 
 /** What a letter was before an assistant or you replaced it. */
@@ -202,13 +235,23 @@ function versions() {
 function cv() {
   const a = W.d.app, copyFile = W.d.files.find((f) => f.name === W.d.cv_name);
   const pick = (name) => change({ cv: name }, name === "own" ? "Own CV for this application" : `CV: ${cvLabel(name)}`);
-  const all = byUse(S.d.cvs).map((c) => ({ ...c, url: `/file/cv/${encodeURIComponent(c.name)}` }));
+  const all = byUse(S.d.cvs).map((c) => ({ ...c, url: `/file/cv/${encodeURIComponent(c.name)}` })), name = who(), sent = a.status !== "wish";
   if (W.d.own_cv) all.unshift({ name: "own", label: "Made for this application", use: "It stays here when you try another version", url: `/file/app/${W.id}/own_cv.pdf` });
+  const odd = a.doubts.cv && h("p.aside", `Your old CV does not say ${list(a.doubts.cv)}. Change it in the text below, or keep it if it is right. `, button("It is right", () => confirmed("cv"), "small"));
+  const text = W.d.cv_text && !sent && field("Its text", W.d.cv_text, null, { rows: 22, hint: "“## ” starts a section, “### ” an entry as Title | place | dates, “- ” a point. Your name and contact details are added by themselves." });
+  const again = async (e) => {
+    e.target.disabled = true;
+    const r = await act("cv_text", { id: W.id, text: text.querySelector("textarea").value });
+    e.target.disabled = false;
+    if (r) toast(r.pages > 1 ? `The PDF is ready. It has ${r.pages} pages, so shorten it if you can.` : "The PDF is ready.");
+  };
   fill(W.el.cv, h("h2", "Which CV do you send?"),
     all.length ? h("div.cvs", { role: "radiogroup", "aria-label": "CV version" }, all.map((c) => h("label", { class: a.cv === c.name ? "on" : "" }, h("input", { type: "radio", name: "cv", checked: a.cv === c.name, onchange: () => pick(c.name) }),
       h("span", h("b", c.label), c.use && h("span", c.use)), link(c.url, "Look at it")))) : h("p", "Add your CV ", h("a", { href: "#/profile/cvs" }, "in your profile"), " first."),
     a.cv && copyFile && h("p.soft", "The form gets it under a neutral name: ", h("b", copyFile.name), "."),
-    h("div.row", button(connected() ? `Ask ${connected()} what to change` : "Adapt it with an assistant", () => ask("cv", { app: a })), button("Use another PDF", () => chooseFile(".pdf", async (file) => {
+    odd, text && h("details", { open: W.text === undefined ? !!odd : W.text, ontoggle: (e) => (W.text = e.target.open) }, h("summary", "Change the one made for this application"), h("div.paste", text, button("Make the PDF again", again, "primary"))),
+    !sent && all.length > 0 && (writing("cv") ? underway("adapts your CV to this posting", "It shows up here as soon as it is done.") : h("p.with", h("span", h("b", "Made for this posting"), h("br"), `${name === "an assistant" ? "An assistant" : name} picks and reorders what is in your CV, adds nothing, and makes a new PDF.`), button(W.d.own_cv ? "Do it again" : `Let ${name} do it`, () => leave("cv", { app: a })))),
+    h("div.row", button("Use another PDF", () => chooseFile(".pdf", async (file) => {
       const named = new File([file], "own_cv.pdf", { type: file.type });
       await upload({ to: "app", id: W.id }, named).then(() => pick("own")).catch((e) => toast(e.message, { bad: true }));
     }))));
@@ -217,51 +260,15 @@ function cv() {
 const byUse = (cvs) => [...cvs].sort((x, y) => uses(y) - uses(x));
 const uses = (c) => S.d.apps.filter((a) => a.cv === c.name).length;
 
-// ---------------------------------------------------------------- 4 the form: files, copy sheet, questions
-function form() {
-  if (W.el.form.contains(document.activeElement) && document.activeElement.matches("textarea, input:not([type=search])")) return;
-  const build = () => sheet(W.id, W.d.sheet);
-  fill(W.el.form, h("div", h("div.bar-title", h("h2", "Copy sheet"), button("Keep it on top", () => float(`${W.d.app.company}: copy sheet`, build), "small", { title: "Opens the sheet in a small window that stays above the form" })), h("p.soft", "Press a line to copy it, then paste it into the form."), build()),
-    h("div", files(), questions()));
-}
-
-function files() {
-  const ours = [W.d.cv_name, W.d.letter_name], own = (f) => ours.includes(f.name), rows = W.d.files.filter((f) => f.name !== "posting.txt").sort((x, y) => own(y) - own(x));
-  const send = async (list) => {
-    const added = [];
-    for (const f of list) await upload({ to: "app", id: W.id }, f).then(() => added.push(f.name), (e) => toast(e.message, { bad: true }));
-    await load();
-    if (added.length) toast(`Added ${added.join(", ")}.`);
-  };
-  return h("section", h("div.bar-title", h("h2", "Files to upload"), button("Open the folder", () => act("show", { id: W.id }, { quiet: true }), "small")),
-    rows.length > 0 && h("ul.files", rows.map((f) => h("li", h("a", { href: `/file/app/${W.id}/${encodeURIComponent(f.name)}`, target: "_blank" }, f.name), h("small", size(f.size)),
-      h("span.row", button("Copy its path", (e) => copy(f.path, e.target, "Path copied. In the upload window, paste it into “File name” and press Enter."), own(f) ? "small primary" : "small"), button("Delete", () => act("file_delete", { id: W.id, name: f.name }), "small"))))),
-    !rows.length && h("p.soft", "Choose a CV and make the PDF of your letter, then both are here."), dropZone("Drop other files here, such as a transcript.", "Choose a file", send));
-}
-
-function questions() {
-  const a = W.d.app, items = a.answers || [];
-  const save = (next) => change({ answers: next });
-  const row = (x, i) => h("div.qa", h("input", { value: x.q, placeholder: "Question", "aria-label": "Question", onchange: (e) => save(items.map((y, j) => (j === i ? { ...y, q: e.target.value } : y))) }),
-    h("textarea", { rows: Math.min(9, 2 + Math.ceil((x.a || "").length / 60)), value: x.a, placeholder: "Your answer", "aria-label": `Answer: ${x.q}`, onchange: (e) => save(items.map((y, j) => (j === i ? { ...y, a: e.target.value } : y))) }),
-    (x.a || "").match(GAP) && x.a.trim() !== x.a.match(GAP)[0] && h("p.gaps", x.a.match(GAP).map((g) => h("mark", g))),
-    h("div.row", button("Copy", (e) => copy(x.a, e.target, "The answer is copied."), "small"), button("Remove", () => save(items.filter((_, j) => j !== i)), "small")));
-  const bank = S.d.answers.filter((x) => x.q && !items.some((y) => y.q === x.q)), empty = items.filter((x) => x.q && !(x.a || "").trim()).length;
-  return h("section", h("h2", "Questions in the form"), h("p.soft", "Write down what this company asks. The answers also show up on the copy sheet."), items.map(row),
-    h("div.row", button("Add a question", () => save([...items, { q: "", a: "" }])), bank.length > 0 && h("select", { "aria-label": "Start from a common answer", onchange: (e) => e.target.value && save([...items, (({ q, a: t }) => ({ q, a: t }))(bank[e.target.value])]) },
-      h("option", { value: "" }, "Start from a common answer"), bank.map((x, i) => h("option", { value: i }, x.q))),
-    items.length > 0 && button(empty ? `Get ${plural(empty, "answer")} from an assistant` : "Improve them with an assistant", () => ask("answers", { app: a }))));
-}
-
 // ---------------------------------------------------------------- beside the folder: to-dos, assistant, notes, history
 function side(before) {
   const a = W.d.app, el = W.el.side, typing = el.contains(document.activeElement) && document.activeElement.matches("textarea, input:not([type=checkbox])");
   if (before && typing) return;
-  const tasks = Object.entries(S.d.tasks).filter(([, t]) => t.app === W.id && !t.done), asked = S.d.requests.filter((r) => r.app === W.id && r.status !== "cancelled").slice(0, 4), talk = ["oa", "interview"].includes(a.status);
+  const talk = ["oa", "interview"].includes(a.status), asked = S.d.requests.filter((r) => r.app === W.id && r.status !== "cancelled" && !WRITES.includes(r.kind)).slice(0, 4), tasks = Object.entries(S.d.tasks).filter(([, t]) => t.app === W.id && !t.done);
   const add = async (e) => { e.preventDefault(); const f = new FormData(e.target); await act("task", { fields: { title: f.get("title"), due: f.get("due") || "", app: W.id } }); };
   fill(el,
-    h("section", h("h2", "Assistant"), asked.length > 0 ? h("ul.requests", asked.map((r) => request(r, { bare: true }))) : h("p.soft", "It can prepare the whole application, or one part of it."),
-      h("div.row", button(talk ? "Prepare me for it" : "Ask for something", () => ask(talk ? "interview" : asked.length ? "other" : "prepare", { app: a })))),
+    h("section", h("h2", "Assistant"), asked.length > 0 && h("ul.requests", asked.map((r) => request(r, { bare: true }))),
+      h("div.row", talk && button(`Let ${who()} prepare you for it`, () => leave("interview", { app: a }), "primary"), button("Ask for something else", () => ask("other", { app: a })))),
     h("section", h("h2", "To do"), tasks.length > 0 && h("ul.todos", tasks.map(([id, t]) => h("li.todo", h("input", { type: "checkbox", "aria-label": `Done: ${t.title}`, onchange: () => setDone(id, true) }), h("div.what", h("b", t.title)), h("div.when", due(t.due))))),
       h("form.quick", { onsubmit: add }, h("input", { name: "title", placeholder: "Add a task", "aria-label": "New task", required: true, autocomplete: "off" }), h("input", { name: "due", type: "date", "aria-label": "Due" }), h("button.btn", "Add"))),
     h("section", field("Notes", a.notes, (v) => change({ notes: v }), { rows: 5, placeholder: "For yourself and for the assistant" }), a.mail && h("p", link(a.mail, "Open the email"))),

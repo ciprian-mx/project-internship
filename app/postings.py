@@ -144,19 +144,22 @@ def _bamboohr(org, job):
     return dict(title=d.get("jobOpeningName") or "", location=", ".join(x for x in (where.get("city"), where.get("state"), where.get("addressCountry")) if x), text=strip_html(d.get("description")), deadline="")
 
 
-def _greenhouse_embedded(url, job, company=""):
-    """A company's own site that shows a Greenhouse job: its board is usually named like the site or the company."""
+def greenhouse_names(url, company=""):
+    """How the Greenhouse board of a company is probably called when its own site shows the job: like the site or the company."""
     host = urlsplit(url).netloc.lower().split(":")[0].split(".")
     name = host[-3] if len(host) > 2 and host[-2] in ("co", "com") else host[-2]
     called = norm(company)
-    for org in dict.fromkeys((name, name.replace("-", ""), name.replace("careers", "").replace("jobs", ""), re.sub(r"(hq|inc|labs?|app)$", "", name), re.sub(r"^(weare|join|with|get)", "", name),
-                              called.replace(" ", ""), called.split(" ")[0])):
-        if org:
-            try:
-                return _greenhouse(org, job)
-            except Exception as e:
-                if getattr(e, "code", None) != 404:
-                    raise
+    return [x for x in dict.fromkeys((name, name.replace("-", ""), name.replace("careers", "").replace("jobs", ""), re.sub(r"(hq|inc|labs?|app)$", "", name), re.sub(r"^(weare|join|with|get)", "", name),
+                                      called.replace(" ", ""), called.split(" ")[0])) if x]
+
+
+def _greenhouse_embedded(url, job, company=""):
+    for org in greenhouse_names(url, company):
+        try:
+            return _greenhouse(org, job)
+        except Exception as e:
+            if getattr(e, "code", None) != 404:
+                raise
     return _page(url)
 
 
@@ -368,21 +371,14 @@ def _why(e):
     return Unreadable("the page has an unexpected form")
 
 
-def read(url, board=None, company=""):
-    """{title, location, text, deadline, url} for a posting's link. Raises Unreadable."""
-    if not re.match(r"^https?://", url or ""):
-        raise Unreadable("no link")
-    where = site(url, board)
+def politely(where, get):
+    """The result of get(), when it is this site's turn. What goes wrong becomes an Unreadable."""
     for _ in range(3):
         PACE.wait(where)
         try:
-            if board and board[0] == "greenhouse" and board[2]:
-                d = _greenhouse(board[1], board[2])
-            else:
-                known = _route(url, company)
-                d = known() if known else _page(url)
+            d = get()
             PACE.answered(where)
-            break
+            return d
         except Unreadable:
             PACE.answered(where)
             raise
@@ -393,8 +389,18 @@ def read(url, board=None, company=""):
                     PACE.blocked(where)
                 raise problem
             PACE.refused(where, _seconds(e.headers.get("Retry-After") if e.headers else 0))
+    raise Unreadable("the site wants fewer requests", "busy")
+
+
+def read(url, board=None, company=""):
+    """{title, location, text, deadline, url} for a posting's link. Raises Unreadable."""
+    if not re.match(r"^https?://", url or ""):
+        raise Unreadable("no link")
+    if board and board[0] == "greenhouse" and board[2]:
+        get = lambda: _greenhouse(board[1], board[2])
     else:
-        raise Unreadable("the site wants fewer requests", "busy")
+        get = lambda: (_route(url, company) or (lambda: _page(url)))()
+    d = politely(site(url, board), get)
     if not readable(d["text"]):
         raise Unreadable("the page is not text")
     if len(d["text"]) < MIN_TEXT:

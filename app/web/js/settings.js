@@ -1,6 +1,6 @@
 // Settings: what to look for, where the search looks, the assistant, and your data.
 import { S, act, button, choice, clock, copy, date, field, h, head, kept, link, plural, tabs, tick, toast } from "./core.js";
-import { connect } from "./assistant.js";
+import { connect } from "./connect.js";
 import { progress, searchButton } from "./parts.js";
 import { criteria, wishText } from "./wishes.js";
 
@@ -52,6 +52,6 @@ function data() {
     h("section", h("h2", "Your data"), h("p", "Everything is in one folder on this computer. Git ignores it, so it is never part of the code that you share."), h("p.command", S.d.folder), h("div.row", button("Open the folder", () => act("show", {}, { quiet: true })), h("a.btn", { href: "/api/export", download: "" }, "Download a backup")),
       h("p.soft", "The app also saves a small backup every day and keeps the last 14. To move to another computer, start the app there and choose “Restore a backup” on its first page. The key of a connected model is not part of a backup.")),
     h("section", h("h2", "Calendar"), h("p", "All open deadlines, assessments and to-dos as one file for Google Calendar, Outlook or Apple Calendar."), h("div.row", h("a.btn", { href: "/api/calendar", download: "" }, "Download the dates"))),
-    h("section", h("h2", "What leaves this computer"), h("ul.why", h("li", "The search asks job sites for their public lists. It sends them nothing about you."), h("li", "A connected model gets the posting and your CV without your name and contact details, and only when you ask for something."), h("li", "Nothing else. The app never sends an application, an email or a message."))),
+    h("section", h("h2", "What leaves this computer"), h("ul.why", h("li", "The search asks job sites for their public lists. It sends them nothing about you."), h("li", "A connected assistant gets the posting and your CV without your name and contact details, when you leave something to it or when it prepares what you saved."), h("li", "Nothing else. The app never sends an application, an email or a message."))),
     h("p.soft", `Version ${S.d.version}`, (S.d.state.searches || [])[0] && `. Last search ${clock(S.d.state.searches[0].time)}`, ".")];
 }
