@@ -15,6 +15,11 @@ from urllib.parse import parse_qsl, urlsplit
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+def small(text):
+    """For the middle of a sentence. The other capitals stay, because "AI" is no word in small letters."""
+    return text[:1].lower() + text[1:]
+
+
 def today():
     return dt.date.today().isoformat()
 

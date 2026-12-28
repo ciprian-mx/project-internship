@@ -12,7 +12,7 @@ import re
 
 from . import assistant, documents, fields, paths, places, resume, score
 from .store import PRACTICE, StoreError
-from .util import digest, is_date, norm, read_text, slug, today
+from .util import digest, is_date, norm, read_text, slug, small, today
 
 TESTS, TALKS = "oa", "interview"  # the two stages with something to prepare for
 PER_DAY = 150  # minutes a day that a plan asks for at most
@@ -23,6 +23,8 @@ SIGNS = [(k, re.compile(rx, re.I)) for k, rx in (
     ("portfolio", r"portfolio"),
     ("centre", r"assessment (?:cent(?:re|er)|day)|super ?day|group (?:exercise|task|discussion|interview)"),
     ("takehome", r"take[- ]?home|home ?work|work sample|assignment"),
+    ("ai", r"\b(?:ai|ki)[- ](?:led |powered |based |driven )?(?:voice |video |phone )?(?:interview\w*|recruiter)|interview\w* (?:with|by) (?:an? |our )?(?:ai|ki)(?= (?:agent|assistant|avatar|bot|interviewer|recruiter|system)\b|[.,;:!?)]|\s*$)|"
+           r"voice[- ]to[- ]voice|virtual interviewer|\bchakra\b"),
     ("video", r"hire ?vue|video[- ](?:interview|question|assessment)|(?:recorded|one[- ]way|asynchronous|on[- ]demand) (?:video|interview)|\bwillo\b|spark ?hire|vidcruiter"),
     ("game", r"pymetrics|arctic shores|game[- ]based|gamified|\bgames?\b"),
     ("numerical", r"numerical|verbal reasoning|aptitude|logical|reasoning test|\bshl\b|\bcut-?e\b|\baon\b|cubiks|korn ferry|talent ?q|watson glaser|psychometric|cognitive"),
@@ -31,7 +33,9 @@ SIGNS = [(k, re.compile(rx, re.I)) for k, rx in (
     ("case", r"\bcase (?:interview|stud(?:y|ies)|round)\b"),
     ("group", r"\bprof(?:essor|\.)|principal investigator|research group|phd student|\blab\b"),
     ("talk", r"recruiter|phone|telephone|screening|first (?:call|conversation|interview|round)|intro(?:ductory)? call|\bhr\b|get to know"),
-    ("technical", r"technical|live coding|coding interview|system design|white ?board|pair programming|on-?site|hiring manager|with the team|engineer"))]
+    ("technical", r"technical|live coding|coding interview|system design|white ?board|pair programming|on-?site|hiring manager|with the team|\b(?:with|by|meet)\b[^.!?]{0,30}\bengineers?\b(?! intern)"))]
+
+NOBODY = re.compile(r"\bno (?:live |human |real )?(?:interviewer|recruiter)s?\b", re.I)  # says nothing about who asks the questions
 
 _template = {}
 
@@ -68,14 +72,23 @@ def field_of(a, profile):
     return next((k for k, n in fields.NAMES.items() if n == name), "") or ("research" if a.get("kind") == "research" else "")
 
 
+def named(texts, stage):
+    """The kind of test that these texts name, the first one first, or "" when they do not say."""
+    known = kinds()
+    for text in texts:
+        found = [k for k, rx in SIGNS if text and rx.search(NOBODY.sub(" ", text))]
+        for k in sorted(found, key=lambda k: known[k]["stage"] != stage):
+            if known[k]["stage"] == stage or k in ("ai", "video", "centre", "case", "portfolio", "takehome"):  # these come up in both stages
+                return k
+    return ""
+
+
 def guess(a, field="", tasks=()):
     """The kind of test, from what stands in the next step, your tasks, the history and the notes. Without a word about it, what is usual in the field."""
-    stage, known = a.get("status") if a.get("status") in (TESTS, TALKS) else TESTS, kinds()
-    for text in [a.get("next")] + [t.get("title") for t in tasks] + [x.get("t") for x in (a.get("log") or [])[:5]] + [a.get("notes")]:
-        found = [k for k, rx in SIGNS if text and rx.search(text)]
-        for k in sorted(found, key=lambda k: known[k]["stage"] != stage):
-            if known[k]["stage"] == stage or k in ("video", "centre", "case", "portfolio", "takehome"):  # these come up in both stages
-                return k
+    stage = a.get("status") if a.get("status") in (TESTS, TALKS) else TESTS
+    said = named([a.get("next")] + [t.get("title") for t in tasks] + [x.get("t") for x in (a.get("log") or [])[:5]] + [a.get("notes")], stage)
+    if said:
+        return said
     if stage == TESTS:
         return "coding" if field in ("software", "ml", "data", "security", "hardware", "research") else "numerical"
     return "group" if a.get("kind") == "research" else {"consulting": "case", "design": "portfolio", "research": "group"}.get(field) or ("technical" if field in TECH else "talk")
@@ -257,7 +270,7 @@ def begin(store, app_id, kind="", due=None, new=False, day="", link=None, length
         if new:
             known = kinds()[kind or about(store, a, store.profile())["kind"]]
             changes.update(status=known["stage"], waits="", next="%s, %s" % (known["name"], length) if length else "")
-            return store.update_app(app_id, changes, log="Invited: %s%s" % (known["name"].lower(), ", " + documents._day(due) if due else ""), day=day)
+            return store.update_app(app_id, changes, log="Invited: %s%s" % (small(known["name"]), ", " + documents._day(due) if due else ""), day=day)
         return store.update_app(app_id, changes) if changes else a
 
 
@@ -266,7 +279,7 @@ def over(store, app_id, day="", weeks=2):
     a, day = store.app(app_id), day if is_date(day) else today()
     x = about(store, a, store.profile())
     before = {k: a.get(k) or "" for k in ("due", "next", "waits")}
-    after = store.update_app(app_id, {"waits": day, "due": "", "next": ""}, log="Done: %s" % x["name"].lower(), day=day)
+    after = store.update_app(app_id, {"waits": day, "due": "", "next": ""}, log="Done: %s" % small(x["name"]), day=day)
     store.close_follow_ups(app_id)  # one reminder is enough
     ask = max(today(), (dt.date.fromisoformat(day) + dt.timedelta(weeks=weeks)).isoformat())
     task = store.save_task({"title": "Ask %s whether there is news" % a["company"], "app": app_id, "due": ask, "kind": "follow-up"}) if weeks else None

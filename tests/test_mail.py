@@ -27,6 +27,8 @@ EMAILS = [
     ("received", "", "Confirmare aplicație", "Bună Nora-Lin,\n\nÎți mulțumim pentru interesul acordat. Aplicația ta pentru poziția de Software Intern a fost înregistrată.\nDacă profilul tău se potrivește, te vom contacta."),
     ("received", "", "Hemos recibido tu candidatura", "Hola Nora-Lin,\nHemos recibido tu candidatura para las prácticas en Lumen Atlas. Gracias por tu interés."),
 
+    ("received", "", "Thanks for applying to Lumen Atlas", "Dear Nora-Lin,\nthank you for applying for the Data Science Intern position. In the meantime, take a look at our interview guide and read how we begin the interview process."),
+
     ("rejected", "", "Update on your application", "Hi Nora-Lin,\n\nThank you for taking the time to apply to Fathom Grid. Unfortunately, we won't be moving forward with your application this time.\nWe hope you will apply again.\n\nThe Fathom Grid Team"),
     ("rejected", "", "Thanks for applying to Tern Compute - we hope to stay in touch",
      "Dear Nora-Lin,\n\nThank you for your interest in the Research Intern role. We received a large number of strong applications. After careful review we have decided to proceed with other candidates whose experience is a closer match.\n\nWe will keep your resume on file."),
@@ -50,6 +52,8 @@ EMAILS = [
 
     ("done", "", "Thank you for completing your assessment", "Hi Nora-Lin,\nThank you for completing your Fathom Grid Assessment. Our team will review your results and get back to you within two weeks."),
     ("done", "", "Assessment completed: Backend Intern", "You've completed the Backend Intern coding test for Tern Compute. No further action is needed."),
+    ("done", "", "Thanks from Fathom Grid", "Hi Nora-Lin,\nThank you for completing your interview with our AI interviewer. We will get back to you soon."),
+    ("done", "", "Tern Compute", "Hello Nora-Lin,\nyou have completed your short video interview for the Research Intern position. The team will watch it in the next days."),
     ("done", "", "Your test was submitted", "Hello,\nyour online assessment has been successfully submitted on January 11, 2027."),
 
     ("interview", "", "Interview invitation - Fathom Grid", "Hi Nora-Lin,\n\nWe were impressed by your profile and would like to invite you to a 45-minute video interview with our engineering team. Please choose a time slot that suits you: https://calendly.example/fathom/45min\n\nBest,\nIris"),
@@ -57,6 +61,9 @@ EMAILS = [
     ("interview", "", "Quick chat?", "Hi Nora-Lin,\nI'm a recruiter at Tern Compute. I came across your application and would love to speak with you about the Research Intern role. When are you free this week?"),
     ("interview", "2027-01-25", "Einladung zum Vorstellungsgespräch", "Sehr geehrte Frau Sample,\n\ngerne laden wir Sie zu einem persönlichen Gespräch am 25.01.2027 um 10:00 Uhr ein."),
     ("interview", "", "Entretien", "Bonjour,\n\nVotre profil a retenu notre attention et nous souhaitons vous convier à un entretien en visioconférence."),
+    ("interview", "", "Your next round at Fathom Grid", "Hi Nora-Lin,\n\nYour next round is a conversation by voice with our AI interviewer. No recruiter joins, so you can complete the interview whenever it suits you.\nIt takes 25 minutes.\n\n"
+     "Start interview: https://www.hackerrank.example/interviewer/1"),
+    ("interview", "2027-01-17", "Tern Compute: four questions for you", "Hello Nora-Lin,\nplease record your short video interview within 5 days. You can try every answer twice."),
     ("interview", "", "Interviu Lumen Atlas", "Bună Nora-Lin,\n\nNe-a plăcut profilul tău și am vrea să programăm un interviu online săptămâna viitoare."),
 
     ("offer", "2027-01-29", "Your internship offer", "Dear Nora-Lin,\n\nCongratulations! We are delighted to offer you the position of Backend Intern at Fathom Grid. Please find your offer letter attached and let us know your decision by 29 January 2027."),
@@ -231,6 +238,34 @@ class Finding(WithStore):
         done = subprocess.run([sys.executable, "-c", code, self.root], cwd=str(Path(mail.__file__).parent.parent), stdout=subprocess.PIPE, universal_newlines=True, timeout=60)
         self.assertEqual("done", done.stdout.strip())
 
+    def test_which_interview_it_is(self):
+        for subject, text, kind in [
+                ("Software Engineer Intern at Fathom Grid", "Your next round is a conversation with our AI interviewer. You can complete the interview whenever it suits you.\nStart interview: https://www.hackerrank.example/interviewer/1", "ai"),
+                ("Your next round", "Your next round is a conversation by voice with our AI interviewer. No recruiter joins, so you can complete the interview whenever it suits you.", "ai"),
+                ("Your next round", "There is no live interviewer, so you can complete the interview at any time. It is a one-way video interview with four questions.", "video"),
+                ("Interview for Software Engineer Intern", "We would like to invite you to an interview. A recruiter will call you by phone.", "talk"),
+                ("Interview for AI Engineer Intern", "We would like to invite you to an interview with two engineers from our AI team.", "technical")]:
+            got = mail.look(self.store, eml(subject, "Fathom Grid <jobs@fathomgrid.example>", text))
+            self.assertEqual(("interview", kind), (got["kind"], got["test"]), subject)
+
+    def test_a_reminder_that_does_not_say_which_test(self):
+        practice.begin(self.store, self.lumen, "game", "2027-01-20", new=True, day="2027-01-10")
+        got = mail.look(self.store, eml("Reminder from Lumen Atlas", "Lumen Atlas <jobs@lumenatlas.example>", "Please complete your assessment by 20 January 2027."))
+        self.assertEqual((self.lumen, "test", "game"), (got["app"], got["kind"], got["test"]))
+
+    def test_a_limit_without_a_day_to_count_from(self):
+        """"Within 7 days" counts from the day on which they sent it. Without that day the app says what it counted from."""
+        self.store.save_profile({"person": {"email": "nora@example.com"}})
+        text, team, own = "Please complete the coding assessment within 7 days.", "Fathom Grid <jobs@fathomgrid.example>", "Nora-Lin <nora@example.com>"
+        sent = "\n\nFrom: %s\nSent: Monday, 11 January 2027 08:12\nTo: nora@uni.example\nSubject: Assessment\n\n%s" % (team, text)
+        for name, data, sure in [("only the text", text.encode("utf-8"), False), ("from them", eml("Assessment", team, text), True), ("forwarded by hand", eml("Fwd: Assessment", own, text), False),
+                                 ("forwarded with its first lines", eml("Fwd: Assessment", own, sent), True), ("a day in the text", b"Please complete the coding assessment by 20 January 2027.", True)]:
+            got = mail.look(self.store, data)
+            self.assertEqual("" if sure else got["due"], got["counted"], name)
+            self.assertTrue(got["due"], name)
+            self.assertEqual(not sure, "does not show when it was sent" in mail.as_text(self.store, got), name)
+        self.assertEqual("2027-01-18", mail.look(self.store, eml("Fwd: Assessment", own, sent))["due"])
+
     def test_on_the_page_of_an_application(self):
         self.assertEqual(self.bolt, self.look("Your application", "We received your application.", prefer=self.bolt)["app"])
         self.assertEqual(self.lumen, self.look("Lumen Atlas: your application", "We received your application.", prefer=self.bolt)["app"])  # what the email says counts more
@@ -273,6 +308,64 @@ class Saving(WithStore):
         self.assertEqual(("coding", "https://www.hackerrank.example/test/1"), (x["kind"], x["link"]))
         self.assertIn("plan", got["said"])
         self.assertEqual([], self.waiting())  # they answered, so there is nothing to follow up
+
+    def test_a_reminder_keeps_what_you_have_done(self):
+        self.save("test", due=self.at(6), test="coding", link="https://www.hackerrank.example/test/1", length="90 minutes", date=self.at(-3))
+        practice.step(self.store, self.id, "invite")
+        for until in ("", self.at(5)):
+            got = self.save("test", due=until, test="coding")
+            a, x = self.store.app(self.id), practice.load(self.store, self.id)
+            self.assertEqual((until or self.at(6), "Coding test, 90 minutes", "oa"), (a["due"], a["next"], a["status"]))
+            self.assertEqual((["invite"], "https://www.hackerrank.example/test/1"), (list(x["done"]), x["link"]))
+            self.assertIn("stays", got["said"])
+        practice.over(self.store, self.id, self.at(-1))
+        self.save("test", due=self.at(9), test="coding", date=self.at(0))  # the next round begins afresh
+        self.assertEqual(({}, self.at(9)), (practice.load(self.store, self.id)["done"], self.store.app(self.id)["due"]))
+
+    def test_two_invitations_at_once(self):
+        self.save("test", due=self.at(8), test="coding", date=self.at(-3))
+        before = self.store.app(self.id)
+        got = self.save("interview", test="ai")
+        self.assertEqual(("interview", "ai"), (self.store.app(self.id)["status"], practice.load(self.store, self.id)["kind"]))
+        self.assertEqual([("Fathom Grid: coding test, if it is not done yet", self.at(8), "oa")], [(t["title"], t["due"], t["kind"]) for t in self.store.tasks().values() if not t["done"]])
+        self.assertIn("interview with an AI is ready. The coding test is on your to-do list", got["said"])
+        mail.undo(self.store, got)
+        self.assertEqual((before["due"], "oa", []), (self.store.app(self.id)["due"], self.store.app(self.id)["status"], self.waiting()))
+        self.save("interview", test="ai")
+        self.save("done", quote="Thank you for completing the coding test.", date=self.at(0))  # the first one, not the interview
+        self.assertEqual(("interview", "", []), (self.store.app(self.id)["status"], self.store.app(self.id)["waits"], self.waiting()))
+        self.save("done", quote="Thank you for completing your interview.", date=self.at(0))
+        self.assertEqual((self.at(0), ["Ask Fathom Grid whether there is news"]), (self.store.app(self.id)["waits"], self.waiting()))
+
+    def test_a_test_that_you_noted_yourself(self):
+        self.store.update_app(self.id, {"status": "oa", "due": self.at(4)})  # without an invitation in the history
+        self.save("test", due=self.at(6), test="coding", length="90 minutes")
+        a = self.store.app(self.id)
+        self.assertEqual((self.at(6), "Coding test, 90 minutes"), (a["due"], a["next"]))
+        self.assertEqual(1, sum(x["t"].startswith("Invited: coding test") for x in a["log"]))
+        self.store.update_app(self.id, {"log": []})
+        other = self.store.create_app({"company": "Tern Compute", "role": "Research Intern", "status": "applied"})["id"]
+        self.store.update_app(other, {"status": "oa", "due": self.at(4), "next": "Online test"})
+        self.save("interview", app=other, test="ai")
+        self.assertEqual([("Tern Compute: coding test, if it is not done yet", self.at(4))], [(t["title"], t["due"]) for t in self.store.tasks().values() if t["app"] == other and not t["done"]])
+
+    def test_an_old_invitation_whose_date_is_still_ahead(self):
+        self.save("interview", test="ai", date=self.at(-1))
+        got = self.save("test", due=self.at(8), test="coding", date=self.at(-3))
+        self.assertEqual(("interview", ["Fathom Grid: coding test, if it is not done yet"]), (self.store.app(self.id)["status"], self.waiting()))
+        self.assertIn("to-do list", got["said"])
+
+    def test_done_with_the_one_that_has_no_plan(self):
+        self.save("test", due=self.at(8), test="coding", date=self.at(-3))
+        self.store.save_task({"title": "Fathom Grid: do the AI interview", "app": self.id, "due": self.at(8), "kind": "interview"})
+        self.save("done", quote="You have completed your interview on HackerRank.", date=self.at(0))
+        a = self.store.app(self.id)
+        self.assertEqual(("oa", self.at(8), "", []), (a["status"], a["due"], a["waits"], self.waiting()))  # the coding test is still ahead
+
+    def test_the_next_round_is_not_a_second_invitation(self):
+        self.save("test", due=self.at(-2), test="coding", date=self.at(-9))
+        self.save("interview", due=self.at(3), test="technical")  # the test was due before they wrote
+        self.assertEqual([], self.waiting())
 
     def test_a_bad_link_is_not_kept(self):
         self.save("test", test="coding", link="javascript:alert(1)")
@@ -358,13 +451,26 @@ class Commands(WithStore):
         self.run_("mail", "-", "--save", "due=2099-01-21", piped=text)
         self.assertEqual(("oa", "2099-01-21"), (self.store.app(a["id"])["status"], self.store.app(a["id"])["due"]))
 
+    def test_what_stands_behind_an_option(self):
+        """Before Python 3.13, argparse alone stops at the option."""
+        a = self.store.create_app({"company": "Fathom Grid", "role": "Backend Intern", "status": "applied"})
+        self.run_("update", a["id"], "--log", "Called them", "notes=They like robots", "due=2099-01-21")
+        self.assertEqual(("They like robots", "2099-01-21"), (self.store.app(a["id"])["notes"], self.store.app(a["id"])["due"]))
+        self.run_("inbox", "nora@uni.example", "--looked", "how=assistant")
+        self.assertEqual("assistant", self.store.profile()["inboxes"][0]["how"])
+        for wrong in (["status", "due=2099-01-21"], ["update", a["id"], "--lgo", "x"], ["mail", "-", "--save", "--quickly"]):
+            with mock.patch("sys.stderr", io.StringIO()) as err, self.assertRaises(SystemExit):
+                self.run_(*wrong)
+            self.assertIn("unrecognized arguments", err.getvalue())
+
     def test_the_inboxes(self):
         self.store.create_app({"company": "Fathom Grid", "role": "Backend Intern", "status": "applied"})
         self.run_("inbox", "nora@uni.example", "how=hand")
         self.assertIn("Look into: nora@uni.example", self.run_("status"))
         self.run_("inbox", "nora@uni.example", "--looked")
         self.assertNotIn("Look into:", self.run_("status"))
-        self.run_("inbox", "nora@uni.example", "how=forward")
+        self.assertIn("to:nora@uni.example OR from:nora@uni.example", self.run_("inbox", "nora@uni.example", "how=forward"))
+        self.assertIn("to:nora@uni.example OR from:nora@uni.example", self.run_("status"))
         self.assertEqual([{"address": "nora@uni.example", "how": "forward"}], self.store.profile()["inboxes"])
 
     def test_letters_that_are_not_encoded(self):

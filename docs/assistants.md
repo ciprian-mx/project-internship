@@ -87,6 +87,6 @@ The app never connects to a mailbox. There are three ways to keep it up to date:
 
 - **Paste.** Copy an email from any inbox and paste it under Applications, "Paste an email". The app finds the application, the stage and the date.
 - **Let your assistant read.** If its program can connect to your mail, add this to the text above: "Read my mail for answers from companies since the last time and note them with python3 -m app mail. Only read: do not answer, move or delete anything."
-- **One inbox for all.** If you applied with a second address, such as the one from your university, let that inbox forward to the one that your assistant reads. Some universities do not allow this. Then the app reminds you every two days to look there yourself.
+- **One inbox for all.** If you applied with a second address, such as the one from your university, let that inbox forward to the one that your assistant reads. This covers only new emails, so forward older ones by hand. Some universities do not allow a rule for this. Then the app reminds you every two days to look there yourself.
 
 Tell the app which addresses you use, and who reads each one, on the same page.

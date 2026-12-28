@@ -56,7 +56,7 @@ function effect(x, a) {
   const says = { received: !a ? `${name} comes onto your list, applied on ${date(x.date)}.` : a.status === "wish" ? `${name} moves to Applied, sent on ${date(x.date)}.` : a.applied ? "It goes into the history. Nothing else changes." : `${name} counts as sent on ${date(x.date)}.`,
     done: "Now it is their turn. The app reminds you to ask after two weeks.", pool: "It goes into the history. You wait for them.", todo: "It goes onto your to-do list.", news: "One line goes into the history. Nothing else changes." };
   const plan = x.due ? `you get a plan up to ${date(x.due)}` : "you get a plan with a step for each day";
-  if (x.kind === "test" || x.kind === "interview") return moves ? `${moves}, and ${plan}.` : plan.charAt(0).toUpperCase() + plan.slice(1) + ".";
+  if (x.kind === "test" || x.kind === "interview") return moves ? `${moves}, and ${plan}.` : x.due ? `The plan goes up to ${date(x.due)}.` : "The plan has a step for each day.";
   return [moves && x.kind !== "done" && `${moves}.`, says[x.kind]].filter(Boolean).join(" ") || "It goes into the history.";
 }
 
@@ -70,7 +70,7 @@ function card(x, v) {
   const more = [!a && ask("Company", "company"), !a && ask("Position", "role"),
     tests.length > 0 && field(x.kind === "test" ? "What kind of assessment?" : "What kind of interview?", tests.some((t) => t[0] === x.test) ? x.test : "", put("test"), { options: [["", "I do not know yet"], ...tests.map(([id, name]) => [id, name])] }),
     x.kind === "todo" && ask("What do they need?", "todo"),
-    ["test", "todo", "offer", "interview"].includes(x.kind) && ask({ interview: "When is it?", offer: "Answer until" }[x.kind] || "Until when?", "due", { type: "date" }),
+    ["test", "todo", "offer", "interview"].includes(x.kind) && ask({ interview: "When is it?", offer: "Answer until" }[x.kind] || "Until when?", "due", { type: "date", hint: x.due && x.due === x.counted && `Counted from ${date(x.date)}, because the email does not show when it was sent. Please check it.` }),
     (x.kind === "done" || (x.kind === "received" && !(a && a.applied && a.status !== "wish"))) && ask(x.kind === "done" ? "Done on" : "Sent on", "date", { type: "date", max: S.d.today })];
   const drop = () => (read.splice(read.indexOf(x), 1), redraw());
   const save = async () => {

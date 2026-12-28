@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import assistant, documents, practice, resume
 from .store import StoreError
-from .util import fold, is_date, norm, strip_html, today
+from .util import fold, is_date, norm, small, strip_html, today
 
 KINDS = {"received": "They received your application", "todo": "They need something from you", "test": "An invitation to an assessment", "done": "They have your assessment",
          "interview": "An invitation to an interview", "offer": "An offer", "rejected": "A rejection", "pool": "You are in their talent pool", "news": "Something else"}
@@ -47,11 +47,13 @@ RULES = [(kind, weight, re.compile(rx)) for kind, weight, rx in (
     ("interview", 5, r"\b(?:schedul\w+|book|arrange|set up|pick|choose|select)\b[^.!?]{0,60}\b(?:interviews?|call|conversation|chat|meeting|time ?slot|slot|a time)\b"),
     ("interview", 5, r"(?:\bwould|'d) (?:like|love) to (?:meet|speak|talk|chat|interview)\b|\blook(?:ing)? forward to (?:meeting|speaking|talking|(?:your|our|the) (?:call|chat|interview|conversation))"),
     ("interview", 4, r"\binterview\b[^.!?]{0,40}\b(?:confirm\w*|invitation|details|scheduled|booked)\b|\b(?:confirm\w*|invitation|details)\b[^.!?]{0,30}\binterview\b"),
+    ("interview", 5, r"\b(?:complete|start|begin|finish|record|take)\b (?:(?:the|your|this|our|an?) )?(?:[\w-]+ ){0,3}interview\b(?! (?:tips?|guide\w*|prep\w*|process|questions?|advice|resources?|experience|stage|phase|journey))"),
     ("interview", 6, r"\b(?:einlad\w+|laden)\b[^.!?]{0,90}\b(?:gesprach\w*|interview\w*|vorstellungsgesprach\w*|kennenlern\w*)|\b(?:invit\w+|convi\w+|propos\w+|convoc\w+)\b[^.!?]{0,90}\b(?:entretien|echange|entrevista|colloquio|interviu\w*|intalnir\w*|discuti\w+)\b|"
                      r"\b(?:program\w*|agendar|stabil\w+)\b[^.!?]{0,60}\b(?:interviu\w*|entrevista|intalnir\w*)|\b(?:uitnodig\w+|zapras\w+|inbjud\w+|inviter\w*)\b[^.!?]{0,90}\b(?:gesprek|rozmow\w+|intervju|samtale)"),
-    ("done", 7, r"\bthank\w*(?: you)?(?: so much| very much)? for (?:taking the time to |having )?complet\w+\b[^.!?]{0,50}\b(?:%s|tasks?|assignment)\b" % _TEST),
+    ("done", 7, r"\bthank\w*(?: you)?(?: so much| very much)? for (?:taking the time to |having )?complet\w+\b[^.!?]{0,50}\b(?:%s|tasks?|assignment|interview)\b" % _TEST),
     ("done", 7, r"\b(?:you have|you've|has been|was|have been|successfully)\b[^.!?]{0,40}\b(?:completed|finished|submitted)\b[^.!?]{0,50}\b%s" % _TEST),
     ("done", 7, r"\b%s\b[^.!?]{0,40}\b(?:was|has been|have been|successfully) (?:successfully )?(?:completed|submitted|received)\b|\b%s (?:completed|submitted|received)\b" % (_TEST, _TEST)),
+    ("done", 7, r"\b(?:you have|you've|successfully) (?:now |just |successfully )?(?:completed|finished|recorded) (?:(?:the|your|this|our|an?) )?(?:[\w-]+ ){0,3}interview\b(?! process)|\binterview (?:was|has been) (?:successfully )?(?:completed|submitted|recorded|received)\b"),
     ("test", 6, r"\binvit\w+\b[^.!?]{0,90}\b%s\b|\binvit\w+\b[^.!?]{0,50}\b(?:tasks?|exercises?|assignment|questionnaire)\b" % _TEST),
     ("test", 5, r"\b(?:complete|take|start|begin|finish|submit|do|solve)\b[^.!?]{0,60}\b%s\b|\bnext (?:step|stage|phase)\b[^.!?]{0,80}\b%s\b" % (_TEST, _TEST)),
     ("test", 4, r"\b%s\b[^.!?]{0,80}\b(?:expires?|is due|due (?:by|on)|deadline|within|must be|is valid|is ready|link)\b" % _TEST),
@@ -327,7 +329,7 @@ def _header(value):
 
 
 def read(data, name="", own=()):
-    """What was pasted or dropped, as {name, address, to, date, subject, text, raw}. raw still has the links."""
+    """What was pasted or dropped, as {name, address, to, date, dated, subject, text, raw}. raw still has the links. dated is False when the day it was sent is not known."""
     if len(data) > MOST:
         raise StoreError("This file is too large for an email. Save the email without its attachments, or paste its text.")
     if data[:4] == b"\xd0\xcf\x11\xe0":
@@ -376,7 +378,7 @@ def read(data, name="", own=()):
             got["subject"] = head[0]
     lines = _newest(lines)
     raw = re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
-    got.update(raw=raw, text=re.sub(r"[ \t]{2,}", " ", re.sub(_URL, "", raw)).strip(), date=got["date"] or today(), subject=re.sub(r"^(?:(?:re|fwd?|wg|aw|tr|rv|enc|i|sv|vs)\s*:\s*)+", "", got["subject"], flags=re.I))
+    got.update(raw=raw, text=re.sub(r"[ \t]{2,}", " ", re.sub(_URL, "", raw)).strip(), date=got["date"] or today(), dated=bool(got["date"]) and got["address"].lower() not in own, subject=re.sub(r"^(?:(?:re|fwd?|wg|aw|tr|rv|enc|i|sv|vs)\s*:\s*)+", "", got["subject"], flags=re.I))
     if len(got["text"]) < 20 and not got["subject"]:
         raise StoreError("There is no text in this. Open the email, press Ctrl+A and Ctrl+C, and paste it here.")
     return got
@@ -492,9 +494,14 @@ def look(store, data, name="", prefer="", page=""):
     says = {"from": m["name"] or m["address"], "address": m["address"], "date": min(m["date"], today()), "subject": m["subject"][:300], "text": m["text"][:12000], "kind": kind, "quote": cut(quote or m["subject"]),
             "due": due(kind, m["subject"], m["text"], m["date"]), "link": _link(_plain(page[:MOST]) if page else m["raw"], kind), "inbox": next((x for x in m["to"] if x in own), ""), "app": a["id"] if a else "", "company": company, "role": role,
             "maybe": [i for p, i in found if p > top - 1.5][:6] if top >= 3 else [i for _, i in found][:6]}
+    says["counted"] = says["due"] if not m["dated"] and says["due"] != due(kind, m["subject"], m["text"], (dt.date.fromisoformat(m["date"]) - dt.timedelta(days=1)).isoformat()) else ""  # "within 7 days" of a day that nobody knows
     says["host"], says["length"] = host(says["link"]) if says["link"] else "", _length(m["text"]) if kind in ("test", "interview") else ""
     if kind in ("test", "interview"):
-        says["test"] = practice.guess({"status": practice.TESTS if kind == "test" else practice.TALKS, "next": "%s %s %s" % (m["subject"], quote, says["host"]), "notes": m["text"][:3000], "kind": (a or {}).get("kind")}, practice.field_of(a, profile) if a else "")
+        stage, now = practice.TESTS if kind == "test" else practice.TALKS, _open(store, a, profile, says["date"]) if a else ""
+        which = practice.named(["%s %s %s" % (m["subject"], quote, says["host"]), m["text"][:3000]], stage)
+        if not which and now and practice.kinds()[now]["stage"] == stage:  # a reminder often does not say which test it is about
+            which = now
+        says["test"] = which or practice.guess({"status": stage, "kind": (a or {}).get("kind")}, practice.field_of(a, profile) if a else "")
     if kind == "todo":
         says["todo"] = "Confirm your email address" if re.search(r"\b(?:confirm|verify|validate|activate)\b[^.!?]{0,30}\b(?:e-?mail|address|account)\b", fold(quote)) else cut(quote, 120)
     return says
@@ -509,6 +516,7 @@ def as_text(store, x):
     out += ["Application: %s" % named(a["id"])] if a else ["Application: none on the list fits. It would be added as %s, %s" % (x["company"] or "?", x["role"] or "?")]
     out += ["Or: %s" % named(i) for i in x["maybe"] if i != x["app"]]
     out += ["%s: %s" % (label, x[k]) for label, k in (("Date", "due"), ("Kind of test", "test"), ("It takes", "length"), ("Link", "link"), ("To do", "todo"), ("Written to", "inbox")) if x.get(k)]
+    out += ["Check the date: it is counted from %s, because the email does not show when it was sent." % documents._day(x["date"])] if x.get("counted") and x["counted"] == x["due"] else []
     return "\n".join(out)
 
 
@@ -542,10 +550,14 @@ def save(store, b):
             changes["applied"] = day
         if changes:
             a = store.update_app(app_id, changes, day=day)
+        known = practice.kinds()
+        which = b.get("test") if b.get("test") in known else practice.guess({"status": practice.TESTS if kind == "test" else practice.TALKS}, practice.field_of(a, profile))
         said, stage = "", {"test": practice.TESTS, "done": practice.TESTS, "pool": practice.TESTS, "interview": practice.TALKS, "offer": "offer"}.get(kind)
         if stage and STAGES.index(a["status"]) > STAGES.index(stage) and day < max([x["d"] for x in a.get("log") or [] if STAGE_LINE.search(x.get("t") or "")] or [day]):
             store.update_app(app_id, {}, log="%s: %s" % (KINDS[kind], quote) if quote else KINDS[kind], day=day)  # an old email never takes an application back
             said = "%s is already further, so this went into its history only" % name
+            if kind in ("test", "interview") and until >= today():
+                said = "%s is already further. %s" % (name, _remember(store, app_id, name, known[which], until))
         elif kind == "received":
             said = "%s is on your list, sent on %s" % (name, documents._day(day)) if new else "%s has your application" % name
             store.update_app(app_id, {}, log="They confirmed the application", day=day)
@@ -555,15 +567,30 @@ def save(store, b):
             store.update_app(app_id, {}, log="They asked: %s" % title, day=day)
             said = "%s: what they ask for is on your to-do list" % name
         elif kind in ("test", "interview"):
-            known, stage = practice.kinds(), practice.TESTS if kind == "test" else practice.TALKS
-            which = b.get("test") if b.get("test") in known else practice.guess({"status": stage}, practice.field_of(a, profile))
-            practice.begin(store, app_id, which, until, new=True, day=day, link=link, length=cut(b.get("length"), 40))
-            said = "%s: your plan for the %s is ready" % (name, known[which]["name"].lower())
+            now, ends, length = _open(store, a, profile, day), a.get("due") or "", cut(b.get("length"), 40)
+            if now and now == which and (kind == "test" or until in ("", ends)):  # a reminder, or you noted it before their email: what you have done so far stays done
+                again = "Reminder" if _invited(a, known[which]) else "Invited"
+                practice.begin(store, app_id, which, until or None, link=link or None)
+                store.update_app(app_id, {"next": "%s, %s" % (known[which]["name"], length)} if length and not a.get("next") else {}, log="%s: %s%s" % (again, small(known[which]["name"]), ", " + documents._day(until or ends) if until or ends else ""), day=day)
+                said = "%s: your plan for the %s stays as it is" % (name, small(known[which]["name"]))
+            else:
+                practice.begin(store, app_id, which, until, new=True, day=day, link=link, length=length)
+                said = "%s: your plan for the %s is ready" % (name, small(known[which]["name"]))
+                if now and now != which:  # perhaps you did the first one without saying so, perhaps they want both
+                    said += ". " + _remember(store, app_id, name, known[now], ends)
         elif kind == "done":
-            if a["status"] not in (practice.TESTS, practice.TALKS):
-                store.update_app(app_id, {"status": practice.TESTS}, day=day)
-            practice.over(store, app_id, day)
-            said = "%s has your assessment. Now it is their turn" % name
+            about = practice.TALKS if re.search(r"\binterview\b", fold(quote)) and not re.search(r"\b(?:tests?|assessments?|challenges?|assignment|case study)\b", fold(quote)) else practice.TESTS
+            now = practice.about(store, a, profile) if a["status"] in (practice.TESTS, practice.TALKS) else {}
+            other = [i for i, t in store.tasks().items() if t.get("app") == app_id and not t.get("done") and t.get("kind") == about] if now and known[now["kind"]]["stage"] != about else []
+            if other:  # they wanted two things at the same time, and this is the one without the plan
+                store.save_task({"done": True}, other[0])
+                store.update_app(app_id, {}, log=quote or KINDS[kind], day=day)
+                said = "%s: noted and ticked off. The %s stays as it is" % (name, small(now["name"]))
+            else:
+                if a["status"] not in (practice.TESTS, practice.TALKS):
+                    store.update_app(app_id, {"status": practice.TESTS}, day=day)
+                practice.over(store, app_id, day)
+                said = "%s has your assessment. Now it is their turn" % name
         elif kind == "offer":
             store.update_app(app_id, {"status": "offer", "due": until, "next": "Answer the offer"}, log=quote, day=day)
             said = "%s made you an offer. Congratulations" % name
@@ -578,6 +605,24 @@ def save(store, b):
             store.update_app(app_id, {}, log=quote or "They wrote", day=day)
             said = "%s: noted in its history" % name
     return {"id": app_id, "new": new, "said": said + ("." if not said.endswith((".", "!")) else ""), "kind": kind, "back": back}
+
+
+def _invited(a, test):
+    return any((x.get("t") or "").startswith("Invited: " + small(test["name"])) for x in a.get("log") or [])
+
+
+def _open(store, a, profile, day):
+    """The kind of the test or interview that was still ahead on this day, as far as the app knows: with a date, or with an invitation in the history."""
+    if a["status"] not in (practice.TESTS, practice.TALKS) or a.get("waits"):
+        return ""
+    now = practice.about(store, a, profile)
+    return now["kind"] if (a["due"] >= day if a.get("due") else _invited(a, now)) else ""
+
+
+def _remember(store, app_id, name, test, until):
+    """A second invitation next to the one that has the plan: it becomes a task, so that nobody forgets it."""
+    store.save_task({"title": "%s: %s, if it is not done yet" % (name, small(test["name"])), "app": app_id, "due": until, "kind": test["stage"]})
+    return "The %s is on your to-do list until you tick it off" % small(test["name"])
 
 
 def undo(store, saved):

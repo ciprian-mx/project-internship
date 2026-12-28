@@ -51,6 +51,17 @@ from .store import REQUEST_KINDS, STATUS_NAMES, Store, StoreError
 from .util import today, use_clock_of
 
 
+def parsed(ap, argv):
+    """Before Python 3.13, argparse alone does not read what stands behind an option, as in "mail FILE --save due=2027-01-10"."""
+    o, more = ap.parse_known_args(argv)
+    spare = next((k for k in ("fields", "rest") if hasattr(o, k)), "")
+    if more and (not spare or any(x.startswith("-") and x != "-" for x in more)):
+        ap.error("unrecognized arguments: %s" % " ".join(more))
+    if more:
+        setattr(o, spare, getattr(o, spare) + more)
+    return o
+
+
 def fields(pairs):
     out = {}
     for x in pairs:
@@ -79,7 +90,7 @@ def overview(store):
     new = {k: m for k, m in matches.items() if m["state"] == "new"}
     return {"today": today(), "due_within_7_days": sorted((x for x in due if x["due"] <= soon), key=lambda x: x["due"]), "applications": counts, "ready_to_send": prepare.order(store)["ready"], "not_begun": prepare.unprepared(store),
             "new_matches": len(new), "you_can_apply": sum((m.get("fit") or {}).get("verdict") == "open" for m in new.values()),
-            "look_into": mail.to_look(store, store.profile(), apps), "open_requests": sum(r["status"] == "open" for r in store.requests()), "last_search": state.get("last_search") or "", "last_mail": state.get("mail") or "",
+            "look_into": mail.to_look(store, store.profile(), apps), "forwarded": [i["address"] for i in store.profile().get("inboxes") or [] if i.get("how") == "forward"], "open_requests": sum(r["status"] == "open" for r in store.requests()), "last_search": state.get("last_search") or "", "last_mail": state.get("mail") or "",
             "last_search_summary": (state.get("searches") or [None])[0]}
 
 
@@ -169,6 +180,11 @@ def about(store, r):
     return skills.for_model(skills.report(store)) if r["kind"] == "project" else ""
 
 
+def mail_search(address):
+    """Finds the forwarded emails: those of a rule are still written to this address, those that a person forwarded come from it."""
+    return "to:%s OR from:%s" % (address, address)
+
+
 def print_status(x):
     print("Applications: %s" % (", ".join("%s %d" % (STATUS_NAMES[k].lower(), n) for k, n in x["applications"].items()) or "none yet"))
     print("New matches: %d, of which %d are clearly open to you" % (x["new_matches"], x["you_can_apply"]))
@@ -177,6 +193,8 @@ def print_status(x):
     print("Last search: %s   Last look at the mail: %s" % (x["last_search"] or "never", x["last_mail"] or "never"))
     if x["look_into"]:
         print("Look into: %s, for emails from companies" % ", ".join(x["look_into"]))
+    for a in x["forwarded"]:
+        print("Emails to %s are forwarded. Where they arrive, search also for: %s" % (a, mail_search(a)))
     print("Due within 7 days:")
     for d in x["due_within_7_days"]:
         print("  %s  %-9s  %s  [%s]%s" % (d["due"], d["what"], d["title"], d["id"], "  " + d["next"] if d.get("next") else ""))
@@ -331,7 +349,7 @@ def main(argv=None):
     c.add_argument("id")
     c.add_argument("file")
     sub.add_parser("guard").add_argument("--staged", action="store_true")
-    o = ap.parse_args(argv)
+    o = parsed(ap, argv)
     store = Store()
 
     if o.command == "guard":
@@ -447,7 +465,7 @@ def main(argv=None):
         x = mail.inboxes(store)
         print("%s: your main address" % (x["main"] or "No address in the profile"))
         for i in x["inboxes"]:
-            print("%s: %s%s" % (i["address"], {"hand": "the person looks into it", "forward": "forwarded to another inbox", "assistant": "an assistant reads it"}[i["how"]], ", last on %s" % i["seen"] if i["seen"] else ""))
+            print("%s: %s%s" % (i["address"], {"hand": "the person looks into it", "forward": "forwarded to another inbox, search there for %s" % mail_search(i["address"]), "assistant": "an assistant reads it"}[i["how"]], ", last on %s" % i["seen"] if i["seen"] else ""))
         for i in x["found"]:
             print("%s: on %s, but not one of the inboxes yet" % (i["address"], ", ".join(i["on"])))
     elif o.command == "people":

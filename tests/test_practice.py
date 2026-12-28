@@ -47,7 +47,8 @@ class Practice(WithStore):
         for stage, text, kind in [("oa", "HackerRank test, 90 minutes", "coding"), ("oa", "SHL numerical and verbal reasoning", "numerical"), ("oa", "Hirevue until Friday", "video"), ("oa", "Pymetrics games", "game"),
                                   ("oa", "Take-home task, 5 days", "takehome"), ("oa", "Situational judgement test", "style"), ("oa", "", "coding"), ("interview", "Call with the recruiter", "talk"),
                                   ("interview", "Technical interview with live coding", "technical"), ("interview", "Case interview, round 1", "case"), ("interview", "Assessment centre in Berlin", "centre"), ("interview", "", "technical"),
-                                  ("interview", "Coding interview with two engineers", "technical"), ("oa", "Online assessment: coding and work style", "coding")]:
+                                  ("interview", "Coding interview with two engineers", "technical"), ("interview", "Voice interview with an AI, 20 minutes", "ai"), ("oa", "AI-led video interview", "ai"),
+                                  ("interview", "Interview with our AI team", "technical"), ("interview", "Interview for Software Engineer Intern, by phone", "talk"), ("oa", "Online assessment: coding and work style", "coding")]:
             self.app(status=stage, next=text)
             self.assertEqual(self.view()["kind"], kind, text)
         self.assertEqual(practice.guess({"status": "oa"}, "marketing"), "numerical")
