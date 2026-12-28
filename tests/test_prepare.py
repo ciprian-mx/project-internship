@@ -36,6 +36,26 @@ class Preparing(WithStore):
         self.assertEqual(prepare.choose_cv(self.store, a), "x7.pdf")
         self.assertEqual(prepare.choose_cv(self.store, dict(a, role="Software Engineering Intern")), "Software.pdf")
 
+    def test_the_order_of_a_sending_session(self):
+        from datetime import date, timedelta
+        day = lambda n: (date.today() + timedelta(days=n)).isoformat()
+        card = lambda i, total, **more: dict({"id": i, "company": i, "status": "wish", "left": [], "rated": {"total": total}, "fit": {"verdict": "open"}, "deadline": "", "due": "", "opens": "", "posted": ""}, **more)
+        apps = [card("fair", 70), card("best", 91), card("tomorrow", 40, deadline=day(1)), card("next-week", 91, deadline=day(7)), card("not-open-yet", 99, opens=day(3)), card("sent", 95, status="applied"),
+                card("fresh", 70, posted=day(-2)), card("one-gap", 80, left=["fill in one gap in the letter"]), card("two-things", 90, left=["choose a CV", "answer one question of the form"]), card("empty", 90, left=["write the letter", "choose a CV"]),
+                card("too-late", 90, deadline=day(-1)), card("not-for-you", 90, fit={"verdict": "closed", "why": ["Takes 6 months"]}), card("offline", 90), card("months-ago", 60, posted=day(-150)), card("mine-all-the-same", 65, fit={"verdict": "closed"}, checked=True)]
+        got = prepare.session(apps, {"offline"})
+        self.assertEqual(got["ready"], ["tomorrow", "next-week", "best", "fresh", "fair", "mine-all-the-same", "months-ago"])
+        self.assertEqual(got["nearly"], ["one-gap", "two-things"])
+        self.assertEqual(dict(got["old"]), {"too-late": "The deadline has passed", "not-for-you": "Closed to you: Takes 6 months", "offline": "The posting is no longer online", "months-ago": "Posted 5 months ago, so look whether it is still open"})
+
+    def test_the_order_from_the_files(self):
+        ready, other = self.app(letter=None, posted="2099-01-01"), self.app(company="Quay", letter=None)
+        self.cv("General.pdf")
+        for i in (ready, other):
+            self.store.update_app(i, {"cv": "General.pdf"})
+        self.store.update_app(other, {"answers": [{"q": "Why?", "a": "", "must": True}]})
+        self.assertEqual(prepare.order(self.store), {"ready": [ready], "nearly": [other], "old": []})
+
     def test_everything_that_needs_no_assistant(self):
         app_id, steps = self.app(), []
         self.cv("General.pdf")

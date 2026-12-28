@@ -5,13 +5,14 @@ and makes the PDF files. It also knows what is left for you, and which new posti
 Letters, answers and adapted CVs come from an assistant: app/assistant.py. Nothing is ever sent.
 """
 import base64
+import datetime as dt
 import re
 import threading
 import time
 
 from . import documents, fields, forms, places, postings, score
 from .store import OWN_CV, OWN_TEXT, StoreError
-from .util import norm, read_bytes, read_text, today
+from .util import is_date, norm, read_bytes, read_text, today
 
 GOOD = 60  # the score that a posting needs before the app prepares it without being asked
 
@@ -255,6 +256,46 @@ def helper(store, demo=False):
     if not demo and models.chosen(store.profile())["provider"]:
         return "model"
     return "folder" if any(r["status"] == "done" and r.get("by") != "model" and not r.get("pasted") for r in store.requests()) else ""
+
+
+# ---------------------------------------------------------------- a sending session
+OLD = 90  # days after which a posting may well be filled, so it is worth a look before you send anything
+
+
+def session(apps, offline=()):
+    """What a sending session goes through: {"ready": [id], "nearly": [id], "old": [[id, why]]}. apps are the cards of the page, offline the applications whose posting was taken down.
+
+    The best fit comes first, then what closes first, then the newest posting. Only what closes today or tomorrow comes before that."""
+    day, ready, nearly, old = today(), [], [], []
+    soon = (dt.date.today() + dt.timedelta(days=1)).isoformat()
+    number = lambda iso: dt.date.fromisoformat(iso).toordinal() if is_date(iso) else 0
+    for a in apps:
+        fit, until, age = a.get("fit") or {}, a.get("deadline") or "", number(day) - number(a.get("posted")) if is_date(a.get("posted")) else 0
+        if a["status"] != "wish":
+            continue
+        why = "The deadline has passed" if until and until < day else "" if a.get("checked") else "The posting is no longer online" if a["id"] in offline else \
+            "Closed to you: %s" % (fit.get("why") or ["the posting rules it out"])[0] if fit.get("verdict") == "closed" else "Posted %d months ago, so look whether it is still open" % round(age / 30) if age > OLD else ""
+        if why:
+            old.append([a["id"], why])
+        if why and not why.startswith("Posted") or (a.get("opens") or "") > day:
+            continue
+        rank = (-((a.get("rated") or {}).get("total") or 0), min(x or "9" for x in (until, a.get("due"))), -number(a.get("posted")), a["company"].lower())
+        if not a["left"]:
+            ready.append(((not until or until > soon,) + rank, a["id"]))
+        elif not any(x.startswith(("write the letter", "name the role")) for x in a["left"]):
+            nearly.append(((len(a["left"]),) + rank, a["id"]))
+    return {"ready": [i for _, i in sorted(ready)], "nearly": [i for _, i in sorted(nearly)], "old": old}
+
+
+def order(store):
+    """The same straight from the files, for a command."""
+    profile, known, apps = store.profile(), {m["app"]: m for m in store.matches().values() if m.get("app")}, []
+    have = score.mine(profile)
+    for a in map(store.app, store.app_ids()):
+        if a["status"] == "wish":
+            rated = score.of(dict(a, region=places.region_of(a, profile)), profile, have) if a.get("role") and a.get("kind") != "research" else None
+            apps.append(dict(a, posted=a.get("posted") or (known.get(a["id"]) or {}).get("posted") or "", left=left(store, a, profile), rated=rated))
+    return session(apps, {k for k, m in known.items() if m.get("state") == "gone"})
 
 
 def daily_pick(store):

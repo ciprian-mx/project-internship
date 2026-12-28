@@ -3,6 +3,7 @@ import { S, button, choice, date, due, grade, h, head, kept, sorter, tabs } from
 import { newApplication, setStage, stageName, stagePick } from "./parts.js";
 import { isBusy, prepareMany, WRITES } from "./assistant.js";
 import { connected, who } from "./connect.js";
+import { sessionButton } from "./session.js";
 
 const F = { tab: "wish", text: "", ...JSON.parse(sessionStorage.getItem("applications") || "{}") };
 const TABS = [
@@ -36,7 +37,7 @@ export function render() {
   const rows = sorted(inTab(TABS.find((t) => t[0] === F.tab)));
   return h("div",
     head("Applications", S.d.unprepared.length > 1 && !S.d.demo && [`${S.d.unprepared.length} of them have no letter yet. `, h("button.link", { type: "button", onclick: prepareMany }, `Leave them to ${who()}`)],
-      choice("Look", [["list", "List"], ["board", "Board"]], look, (v) => (kept.set("applications-look", v), redraw())), button("Add an application", () => newApplication(), "primary")),
+      choice("Look", [["list", "List"], ["board", "Board"]], look, (v) => (kept.set("applications-look", v), redraw())), h("a.btn", { href: "#/mail" }, "Paste an email"), button("Add an application", () => newApplication()), sessionButton("primary")),
     look === "list" && tabs("Stage", TABS.map((t) => [t[0], t[1], inTab(t).length]).filter((t) => t[2] || t[0] === F.tab), F.tab, (v) => ((F.tab = v), redraw())),
     h("div.leaf",
       h("div.filters", h("input", { type: "search", value: F.text, placeholder: "Filter by company, role, place or note", "aria-label": "Filter", oninput: (e) => { F.text = e.target.value; redraw(); } }), sort.el),

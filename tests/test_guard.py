@@ -56,7 +56,8 @@ class Guard(unittest.TestCase):
         self.assertIn("private key", self.why("app/a.py", "-----BEGIN RSA PRIVATE " + "KEY-----"))
         self.assertIn("email address", self.why("docs/a.md", "ask jane" + "@acme.co"))
         self.assertIn("phone number", self.why("docs/a.md", "+44 20 " + "7946 0123"))
-        self.assertEqual(self.why("docs/a.md", "someone@example.com or +40 700 000 000, U+0000-00FF"), "")
+        self.assertEqual(self.why("docs/a.md", "someone@example.com, someone@student.example.com or +40 700 000 000, U+0000-00FF"), "")
+        self.assertIn("email address", self.why("docs/a.md", "ask jane" + "@notexample.com"))
 
 
 class YourData(WithStore):

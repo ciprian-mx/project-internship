@@ -4,8 +4,10 @@ import { chooseFile, markSent, removeApplication, sameCompany, setDone, stagePic
 import { ask, isBusy, isOpen, leave, request, slip, WRITES } from "./assistant.js";
 import { who } from "./connect.js";
 import { form, openQuestions } from "./form.js";
+import { beside } from "./people.js";
+import { sheet, state as practised } from "./practice.js";
 
-const STEPS = ["posting", "letter", "cv", "form"];
+const STEPS = ["posting", "letter", "cv", "form", "practice"]; // the last one comes when it was sent
 let W = null; // {id, step, d: answer of /api/app, el: parts of the page, letter: editor}
 
 export const title = () => (W && W.d ? W.d.app.company : "Application");
@@ -13,9 +15,9 @@ export const busy = () => W && W.letter && W.letter.dirty();
 export const current = () => W && W.id;
 
 export function render([id, step]) {
-  const el = { top: h("div"), steps: h("div.packet"), posting: h("section"), letter: h("section.letter"), cv: h("section"), form: h("section"), next: h("div.row.end"), side: h("aside") };
+  const el = { top: h("div"), steps: h("div.packet"), posting: h("section"), letter: h("section.letter"), cv: h("section"), form: h("section"), practice: h("section.practice"), next: h("div.row.end"), side: h("aside") };
   W = { id, step: STEPS.includes(step) ? step : "", d: null, el, letter: null };
-  const root = h("div", el.top, el.steps, h("div.columns.work", h("div.leaf", el.posting, el.letter, el.cv, el.form, el.next), el.side));
+  const root = h("div", el.top, el.steps, h("div.columns.work", h("div.leaf", el.posting, el.letter, el.cv, el.form, el.practice, el.next), el.side));
   update().catch((e) => fill(el.top, h("p.empty", e.message, " ", h("a", { href: "#/applications" }, "All applications"))));
   return root;
 }
@@ -29,7 +31,7 @@ export async function update() {
   w.d = d;
   const a = d.app, changed = (...keys) => !before || keys.some((k) => JSON.stringify(before[k]) !== JSON.stringify(d[k]));
   document.title = `${a.company} | Internships`;
-  w.step = w.step || firstOpen();
+  if (!w.step || (w.step === "practice" && !d.practice)) w.step = firstOpen();
   const now = JSON.stringify([S.d.requests.filter((r) => r.app === w.id && isOpen(r)).map((r) => [r.id, r.status, r.problem]), who()]), asked = w.asked !== now;
   w.asked = now;
   top();
@@ -40,6 +42,7 @@ export async function update() {
   if (changed("app", "posting")) posting();
   if ((asked || changed("app", "files", "own_cv", "cv_text")) && !typingIn(w.el.cv)) cv();
   if ((asked || changed("app", "files", "sheet", "no_ai")) && !typingIn(w.el.form)) fill(w.el.form, form(d));
+  if ((asked || changed("app", "practice")) && !typingIn(w.el.practice)) drill();
   side(before);
   go(w.step);
 }
@@ -54,15 +57,20 @@ const underway = (what, then) => (S.d.desk.paused ? h("p.soft", `${who()} ${what
 export function go(step) {
   if (STEPS.includes(step)) W.step = step;
   if (!W.d) return;
+  if (W.step === "practice" && !W.d.practice) W.step = firstOpen();
   steps();
   for (const s of STEPS) W.el[s].hidden = s !== W.step;
-  const after = STEPS[STEPS.indexOf(W.step) + 1], a = W.d.app;
+  const a = W.d.app, after = mine()[STEPS.indexOf(W.step) + 1];
   fill(W.el.next, after ? h("a.btn", { href: `#/app/${W.id}/${after}` }, `Next: ${NAMES[after]}`) : a.status === "wish" && button("Mark as sent", () => markSent({ ...a }), "sent"));
 }
-const NAMES = { posting: "Posting", letter: "Letter", cv: "CV", form: "Form" };
+const NAMES = { posting: "Posting", letter: "Letter", cv: "CV", form: "Form", practice: "Practice" };
+const mine = () => (W.d.practice ? STEPS : STEPS.slice(0, -1));
+const drill = () => fill(W.el.practice, W.d.practice && sheet(W.d.app, W.d.practice));
+window.addEventListener("redraw", () => W && W.d && W.el.practice.isConnected && !typingIn(W.el.practice) && drill());
 
 function firstOpen() {
   const a = W.d.app;
+  if (["oa", "interview"].includes(a.status) && W.d.practice) return "practice";
   if (a.status !== "wish" || !((a.fit && a.fit.verdict === "open") || a.checked)) return "posting";
   return (a.letter || a.words) && (!a.words || a.gaps || a.doubts.letter) ? "letter" : !a.cv || a.doubts.cv ? "cv" : "form";
 }
@@ -76,7 +84,7 @@ function top() {
   fill(W.el.top, h("header.head", h("div", h("h1", a.company), h("p.where", h("b", a.role || "No role yet"), a.location && `, ${a.location}`),
     open && (a.due || a.deadline || a.opens > S.d.today) && h("p", a.opens > S.d.today && ["Opens on ", h("b", date(a.opens)), ". "], a.due && ["Send it ", due(a.due), ". "], a.deadline && ["It closes on ", h("b", date(a.deadline)), "."]),
     !open && a.applied && h("p", `Sent on ${date(a.applied)}.`)),
-  h("div.row", stagePick(a), a.url && link(a.url, "Open the posting", { class: "btn" }), button("Details", more, "", { "aria-haspopup": "dialog" }), open && a.left.length > 0 && button("Mark as sent", () => markSent({ ...a })))),
+  h("div.row", stagePick(a), a.url && link(a.url, "Open the posting", { class: "btn" }), button("Details", more, "", { "aria-haspopup": "dialog" }), open && a.left.length > 0 && button("Mark as sent", () => markSent({ ...a })), ["applied", "oa", "interview"].includes(a.status) && h("a.btn", { href: `#/mail/${a.id}` }, "Paste their email"))),
   slip(a, W.d.no_ai), a.next && h("p.next", h("b", "Next: "), a.next), open && sameCompany(a, a.id));
 }
 
@@ -101,13 +109,14 @@ function steps() {
     letter: (!a.gaps && odd("letter")) || [!needsLetter || (a.words && !a.gaps) ? "ok" : "", !needsLetter ? "Not needed" : !a.words ? "To write" : a.gaps ? `${plural(a.gaps, "gap")} to fill` : "Ready"],
     cv: odd("cv") || [a.cv ? "ok" : "", a.cv ? cvLabel(a.cv) : "Choose one"],
     form: (!asks && odd("answers")) || [sent || (!asks && (a.answers || []).length) ? "ok" : "", sent ? "Sent" : asks ? `${plural(asks, "question")} left` : (a.answers || []).length ? "Answers ready" : "Fill it in"],
+    practice: practised(a),
   };
-  fill(W.el.steps, tabs("Steps", STEPS.map((s) => [s, NAMES[s], state[s][1], state[s][0]]), W.step, `#/app/${W.id}/`));
+  fill(W.el.steps, tabs("Steps", mine().map((s) => [s, NAMES[s], state[s][1], state[s][0]]), W.step, `#/app/${W.id}/`));
 }
 const cvLabel = (name) => (name === "own" ? "Own version" : (S.d.cvs.find((c) => c.name === name) || { label: name }).label);
 
 export function key(e) {
-  const to = STEPS[Number(e.key) - 1];
+  const to = W && W.d && mine()[Number(e.key) - 1];
   if (to) location.hash = `#/app/${W.id}/${to}`;
 }
 
@@ -264,13 +273,14 @@ const uses = (c) => S.d.apps.filter((a) => a.cv === c.name).length;
 function side(before) {
   const a = W.d.app, el = W.el.side, typing = el.contains(document.activeElement) && document.activeElement.matches("textarea, input:not([type=checkbox])");
   if (before && typing) return;
-  const talk = ["oa", "interview"].includes(a.status), asked = S.d.requests.filter((r) => r.app === W.id && r.status !== "cancelled" && !WRITES.includes(r.kind)).slice(0, 4), tasks = Object.entries(S.d.tasks).filter(([, t]) => t.app === W.id && !t.done);
+  const asked = S.d.requests.filter((r) => r.app === W.id && r.status !== "cancelled" && !WRITES.includes(r.kind)).slice(0, 4), tasks = Object.entries(S.d.tasks).filter(([, t]) => t.app === W.id && !t.done);
   const add = async (e) => { e.preventDefault(); const f = new FormData(e.target); await act("task", { fields: { title: f.get("title"), due: f.get("due") || "", app: W.id } }); };
   fill(el,
     h("section", h("h2", "Assistant"), asked.length > 0 && h("ul.requests", asked.map((r) => request(r, { bare: true }))),
-      h("div.row", talk && button(`Let ${who()} prepare you for it`, () => leave("interview", { app: a }), "primary"), button("Ask for something else", () => ask("other", { app: a })))),
+      h("div.row", button("Ask for something else", () => ask("other", { app: a })))),
     h("section", h("h2", "To do"), tasks.length > 0 && h("ul.todos", tasks.map(([id, t]) => h("li.todo", h("input", { type: "checkbox", "aria-label": `Done: ${t.title}`, onchange: () => setDone(id, true) }), h("div.what", h("b", t.title)), h("div.when", due(t.due))))),
       h("form.quick", { onsubmit: add }, h("input", { name: "title", placeholder: "Add a task", "aria-label": "New task", required: true, autocomplete: "off" }), h("input", { name: "due", type: "date", "aria-label": "Due" }), h("button.btn", "Add"))),
+    beside(a),
     h("section", field("Notes", a.notes, (v) => change({ notes: v }), { rows: 5, placeholder: "For yourself and for the assistant" }), a.mail && h("p", link(a.mail, "Open the email"))),
     h("details", h("summary", "History"), h("ul.log", (a.log || []).map((x) => h("li", h("time", date(x.d)), x.t)))));
 }

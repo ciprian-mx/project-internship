@@ -195,6 +195,12 @@ def kinds(title, prefs, software=False, department=""):
     return sorted(out, key=lambda k: -k[0])
 
 
+def kind_of(title, prefs=None):
+    """The one kind of work that a title belongs to: what you want most, or else the first that it names. Empty when it names none."""
+    mine = kinds(title, prefs) if prefs else []
+    return mine[0][1] if mine else next((name for key, name, _, _ in FIELDS if _FIND[key].search(title or "")), "")
+
+
 _cache = {}
 
 

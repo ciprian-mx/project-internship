@@ -4,6 +4,10 @@ import * as today from "./today.js";
 import * as find from "./find.js";
 import * as applications from "./applications.js";
 import * as workspace from "./workspace.js";
+import * as session from "./session.js";
+import * as people from "./people.js";
+import * as improve from "./improve.js";
+import * as mail from "./mail.js";
 import * as profile from "./profile.js";
 import * as settings from "./settings.js";
 import * as assistant from "./assistant.js";
@@ -11,8 +15,8 @@ import * as setup from "./setup.js";
 import { takeQuestions } from "./form.js";
 import { jumpTo, newApplication, progress } from "./parts.js";
 
-const VIEWS = { today, find, applications, app: workspace, profile, settings, assistant, tips: today.tips };
-const OLD = { matches: "find", details: "profile", claude: "assistant", ideas: "tips" }; // addresses from before version 2, for your bookmarks
+const VIEWS = { today, find, applications, session, mail, app: workspace, people, improve, profile, settings, assistant };
+const OLD = { matches: "find", details: "profile", claude: "assistant", ideas: "improve/tips", tips: "improve/tips" }; // addresses from before version 2, for your bookmarks
 const app = document.getElementById("app");
 const view = h("main", { id: "view", tabindex: "-1" }), rail = h("nav.rail", { "aria-label": "Pages" }), notice = h("div.notice", { role: "status" });
 let shown = "", stale = false;
@@ -20,17 +24,17 @@ let shown = "", stale = false;
 const route = () => {
   let [name, ...args] = location.hash.replace(/^#\/?/, "").split("/").map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
   if (name === "details" && args[0] === "search") name = "settings";
-  name = OLD[name] || name;
+  if (OLD[name]) [name, ...args] = [...OLD[name].split("/"), ...args];
   return VIEWS[name] ? [name, args] : ["today", []];
 };
 
 function nav() {
   const [now] = route(), d = S.d;
-  const n = { find: Object.values(d.matches).filter((m) => m.state === "new" && m.fit && ["open", "check"].includes(m.fit.verdict)).length, applications: d.apps.filter((a) => a.status === "wish").length };
-  const item = (key, text, what) => h("a", { href: `#/${key}`, "aria-current": key === now || (key === "applications" && now === "app") ? "page" : null }, text, n[key] > 0 && h("b", { title: what }, n[key]));
+  const n = { find: Object.values(d.matches).filter((m) => m.state === "new" && m.fit && ["open", "check"].includes(m.fit.verdict)).length, applications: d.apps.filter((a) => a.status === "wish").length, people: people.toWrite().length };
+  const item = (key, text, what) => h("a", { href: `#/${key}`, "aria-current": key === now || (key === "applications" && ["app", "mail"].includes(now)) ? "page" : null }, text, n[key] > 0 && h("b", { title: what }, n[key]));
   fill(rail, h("a.brand", { href: "#/today" }, h("img", { src: "/icon.svg", alt: "", width: 26, height: 26 }), "Internships"),
-    h("div.pages", item("today", "Today"), item("find", "Find", "new postings"), item("applications", "Applications", "to apply"), item("profile", "Profile"), item("settings", "Settings")),
-    h("div.foot", progress("rail"), assistant.status(), h("button.btn.jump", { type: "button", onclick: jumpTo }, "Jump to", h("kbd", "Ctrl K"))));
+    h("div.pages", item("today", "Today"), item("find", "Find", "new postings"), item("applications", "Applications", "to apply"), item("people", "People", "to write"), item("improve", "Improve"), item("profile", "Profile"), item("settings", "Settings")),
+    h("div.foot", session.rail(), progress("rail"), assistant.status(), h("button.btn.jump", { type: "button", onclick: jumpTo }, "Jump to", h("kbd", "Ctrl K"))));
 }
 
 function warn() {
@@ -60,6 +64,7 @@ function draw(force) {
   if (!rail.isConnected) fill(app, rail, h("div.page", notice, view));
   nav(), warn();
   const [name, args] = route(), key = location.hash;
+  if (name !== "session") session.leave();
   if (name === "app" && workspace.current() === args[0] && view.className === "app") {
     if (shown !== key) (shown = key), args[1] && workspace.go(args[1]);
     return void workspace.update().catch(() => 0);
@@ -87,10 +92,13 @@ window.addEventListener("redraw", () => draw(true));
 view.addEventListener("focusout", () => setTimeout(() => stale && !typing() && draw(), 150));
 window.addEventListener("beforeunload", (e) => workspace.busy() && e.preventDefault());
 
-/** What the bookmark copied in a form: you can paste it anywhere in the app. */
+/** What the bookmark copied in a form: you can paste it anywhere in the app. And an email, on the page for emails. */
 document.addEventListener("paste", (e) => {
   const text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
-  if (S.d && !S.d.setup && /^\{"internship":/.test(text)) e.preventDefault(), takeQuestions(text, workspace.current());
+  if (!S.d || S.d.setup) return;
+  if (/^\{"internship":/.test(text)) return e.preventDefault(), takeQuestions(text, workspace.current());
+  const [name, args] = route();
+  if (name === "mail" && !e.target.matches(".email *, aside *, dialog *")) mail.paste(e, args[0]);
 });
 
 document.addEventListener("keydown", (e) => {
@@ -107,7 +115,7 @@ function working() {
   document.querySelectorAll(".slip").forEach((el) => S.d.byId[el.dataset.app] && el.replaceWith(assistant.slip(S.d.byId[el.dataset.app], el.dataset.alone)));
   rail.querySelector(".status").replaceWith(assistant.status());
   warn();
-  if (["assistant", "today", "applications"].includes(route()[0]) && !typing()) draw();
+  if (["assistant", "today", "applications", "people", "improve"].includes(route()[0]) && !typing()) draw();
 }
 
 /** Looks every few seconds whether a file changed, for example because an assistant wrote a letter. */

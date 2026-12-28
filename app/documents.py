@@ -48,12 +48,14 @@ def full_name(profile):
     return " ".join(x for x in (p.get("first_name"), p.get("last_name")) if x)
 
 
-def fill(text, profile, app):
-    """Puts your details and the application's into a template: {company}, {role}, {name}, {degree}, {from}."""
+def fill(text, profile, app, person=None):
+    """Puts your details and the application's into a template: {company}, {role}, {name}, {degree}, {from}. person is whom a message goes to."""
+    from .people import called
     values = {"company": app.get("company") or "", "role": app.get("role") or "", "name": full_name(profile), "first_name": (profile.get("person") or {}).get("first_name") or "",
               "university": (profile.get("studies") or {}).get("university") or "[your university]", "degree": (profile.get("studies") or {}).get("degree") or "[your degree]", "applied": _day(app["applied"]) if app.get("applied") else "[date]",
               "from": _day(profile["available"]["from"]) if (profile.get("available") or {}).get("from") else "[start]",
-              "to": _day(profile["available"]["to"]) if (profile.get("available") or {}).get("to") else "[end]"}
+              "to": _day(profile["available"]["to"]) if (profile.get("available") or {}).get("to") else "[end]",
+              "person": called((person or {}).get("name")) or "[their name]", "written": _day(person["written"]) if (person or {}).get("written") else "[date]"}
     return re.sub(r"\{(%s)\}" % "|".join(values), lambda m: values[m.group(1)], text or "")
 
 
@@ -433,6 +435,7 @@ def make_letter_pdf(store, app_id, allow_gaps=False):
 # ---------------------------------------------------------------- calendar
 def dates(store):
     """[(id, day, title, details)] of everything that has a date and is not done."""
+    from . import people
     out = []
     for app_id in store.app_ids():
         a = store.app(app_id)
@@ -442,6 +445,7 @@ def dates(store):
         elif a["status"] in ("oa", "interview", "offer") and a.get("due"):
             out.append(("next-" + app_id, a["due"], "%s: %s" % (STATUS_NAMES[a["status"]], name), more))
     out += [("task-" + i, t["due"], t["title"], "") for i, t in store.tasks().items() if t.get("due") and not t.get("done")]
+    out += [("person-" + i, p["next"], "Write to %s, %s" % (p["name"], p.get("company") or "")) + (p.get("link") or p.get("email") or "",) for i, p in people.load(store).items() if p.get("next") and p.get("state") != "done"]
     return sorted((x for x in out if x[1] >= today()), key=lambda x: x[1])
 
 

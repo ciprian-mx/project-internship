@@ -16,7 +16,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import documents, forms, models, paths, places, prepare, resume
+from . import documents, forms, models, paths, people, places, prepare, resume
 from .store import OWN_CV, OWN_FILE, OWN_TEXT, REQUEST_KINDS, StoreError
 from .util import fold, read_bytes, read_text
 
@@ -50,7 +50,13 @@ Take the sections, entries, points and dates from the CV above. Put first what m
 CHANGES = """## Changes
 What you changed and why, in at most six short lines that start with "- ". End with one line that names what the posting asks for and the CV does not show."""
 INTERVIEW = """## Interview
-Eight questions that this team is likely to ask. For each one, the point in the CV that answers it best and a first sentence to start from. Then three questions that the student can ask the team."""
+Eight questions that this team is likely to ask, going by the posting and the CV, and none that is listed above. For each one two lines: "Q: ..." with the question and "A: ..." with at most three short points for the answer: the line of the CV that fits best, and what the student should add from memory. Do not write the answer itself. Then three questions that the student can ask this team, in the same form, each beginning with "Q: Ask them: ...", and in the line "A: ..." why it is a good one."""
+FEEDBACK = """## Feedback
+For every answer of the student two lines: "Q1: ..." with the question and "A1: ..." with what you say about the answer, in at most 80 words. First what works, then the one change that would help most, then a better first sentence that uses only what the student or the CV says. Speak to the student, honestly and kindly. If an answer claims something that the CV does not show, say so. If it is too long to be said in two minutes, say what can go."""
+MESSAGE = """## Message
+The message, ready to copy, in the kind that is named above. It starts with "Hi [person]," and ends with "Thank you," and [name] in the next line. One sentence says who the student is, one why they write to exactly this person, and one asks a single thing that takes a minute to answer. At most 110 words. Do not flatter, do not ask for a job, and do not say that a file is attached."""
+PROJECT = """## Project
+One small project that shows several of the missing skills at once. First its title on a line of its own, then one sentence: what it is, and who uses it. Then four numbered steps, one sentence each, and each ends with something that can be checked. Then a line "Covers: ..." with the skills from the list. Then a line "For your CV: ..." with one sentence that has a gap in square brackets for every result, because nothing has been built yet. It takes at most eight days beside university, costs nothing, starts from what the student can already do, and has a real user or real data. No to-do list, no chat bot about a CV and no copy of a well-known tutorial."""
 REPLY = """## Answer
 Your answer."""
 NOTE = """## Note
@@ -62,7 +68,10 @@ TASKS = {
     "answers": ("Draft answers to the questions of the application form.", ("answers", ANSWERS)),
     "cv": ("Adapt the student's CV to this position. If there is a CV that was made for this application already, improve that one.", ("cv", CV), ("advice", CHANGES)),
     "check": ("Read this posting and say whether the student can and should apply.", ("check", CHECK)),
-    "interview": ("Help the student to prepare for an interview about this position.", ("interview", INTERVIEW)),
+    "interview": ("Help the student to prepare for the assessment or the interview for this position.", ("interview", INTERVIEW)),
+    "feedback": ("Say what would make the student's answers for an interview better.", ("feedback", FEEDBACK)),
+    "message": ("Write a short message from the student to a person at a company.", ("message", MESSAGE)),
+    "project": ("Think of one small project for the student that closes the most useful gaps in their skills.", ("project", PROJECT)),
     "other": ("Do what the student asks for below.", ("reply", REPLY)),
 }
 # The second question: somebody else reads the draft before the student does.
@@ -85,7 +94,7 @@ RULES = """Rules:
 - Use plain and specific words. No superlatives, no flattery, nothing that could go to another company unchanged."""
 
 HEADS = {"letter": r"(?:the |cover |motivation )*letter", "check": r"check|verdict", "version": r"cv version", "answers": r"answers", "cv": r"(?:the |new |adapted |whole )*(?:cv|resume|curriculum vitae)", "advice": r"(?:suggested )?(?:cv )?(?:changes|advice)(?: to the cv)?",
-         "interview": r"interview(?: questions| preparation)?", "reply": r"answer|reply", "changes": r"corrections?|changes", "note": r"notes?"}
+         "interview": r"interview(?: questions| preparation)?", "feedback": r"(?:the |your )?feedback", "message": r"(?:the )?message", "project": r"(?:the |your )?project", "reply": r"answer|reply", "changes": r"corrections?|changes", "note": r"notes?"}
 TITLES = {"check": "Check", "advice": "Changes to your CV", "interview": "Interview", "reply": "Answer", "changes": "Corrected in the second check"}
 
 
@@ -268,7 +277,7 @@ def _asked_by_the_form(a, profile, full=True):
     return out
 
 
-def facts(store, kind, app_id="", text="", match_id="", short=False):
+def facts(store, kind, app_id="", text="", match_id="", short=False, person=""):
     """Everything that a model may know for one request, in blocks. short is for small models on your own computer."""
     profile, size = store.profile(), 0.5 if short else 1
     a, posting = _the(store, app_id, match_id)
@@ -302,18 +311,30 @@ def facts(store, kind, app_id="", text="", match_id="", short=False):
         out.append("=== The posting ===\n%s\n=== End of the posting ===" % _cut(posting, int(12000 * size)))
     elif a:
         out.append("The text of the posting is not known. Say so in the note, and do not guess what it asks for.")
+    if kind in ("interview", "feedback"):
+        from . import practice
+        said = practice.for_model(store, a if app_id else None, kind)
+        if not said:
+            raise StoreError("There is no answer to look at yet. Write the main points of one answer first.")
+        out.append(redact(said, profile))
+    if kind == "project":
+        from . import skills
+        out.append(skills.for_model(skills.report(store)) or "The app has not read enough postings yet, so go by what the student looks for.")
+    if person:
+        p = people.one(store, person)
+        out = [people.hide(x, p) for x in out] + people.facts(store, p, p.get("kind"))
     return out
 
 
 FORM = "Write your answer in exactly this form, with these headings and nothing before or after it:\n\n"
 
 
-def question(store, kind, app_id="", text="", match_id="", short=False):
+def question(store, kind, app_id="", text="", match_id="", short=False, person=""):
     """One complete question for a model. It holds everything that the model needs to know."""
     if kind not in TASKS:
         raise StoreError("An assistant can only do this in the folder of the app, with a browser.")
     a, _ = _the(store, app_id, match_id)
-    return "\n\n".join(["You help a student with applications for internships. The student reads and corrects everything that you write and sends it themselves.", "Your task: " + TASKS[kind][0]] + facts(store, kind, app_id, text, match_id, short)
+    return "\n\n".join(["You help a student with applications for internships. The student reads and corrects everything that you write and sends it themselves.", "Your task: " + TASKS[kind][0]] + facts(store, kind, app_id, text, match_id, short, person)
                        + [RULES, FORM + "\n\n".join([x for _, x in parts_of(store, kind, a)] + [NOTE])])
 
 
@@ -330,12 +351,14 @@ def review(store, request, got):
                        FORM + "\n\n".join(CHECKED[k] for k in ("letter", "answers", "cv", "changes") if k == "changes" or got.get(k))])
 
 
-def for_folder(store, kind, app_id="", text=""):
+def for_folder(store, kind, app_id="", text="", person=""):
     """The text for an assistant that works in this folder, when you want to ask it yourself."""
     what = {"fill": "Open the application form in my browser and fill in what you can from my copy sheet. I sign in, attach the files and tick consent boxes myself. Stop before the last button: I read everything and press Submit.",
             "read": "Some postings could not be read by the app, because their sites refuse programs. Open them in the browser on my computer, one after the other, and hand their main points to the app.",
             "prepare": "Prepare this application completely, so that only the last button is left for me."}.get(kind) or REQUEST_KINDS.get(kind, "") + "."
     lines = ["Work in the folder of my internship app. Read AGENTS.md there first and follow it.", " ".join(x for x in (what, text.strip()) if x)]
+    if person:
+        lines.append("Person: %s (python -m app person %s)" % (people.one(store, person)["name"], person))
     if app_id:
         a = store.app(app_id)
         lines.append("Application: %s, %s (python -m app show %s)" % (a["company"], a.get("role") or "role not set", app_id))
@@ -549,6 +572,21 @@ def use(store, request, got):
     kind, app_id, profile = request["kind"], request.get("app") or "", store.profile()
     done, extra, name = [], [], documents.full_name(profile) or NAME
     own = lambda s: s.replace(NAME, name)
+    if kind == "message":
+        if not got.get("message"):
+            raise StoreError("There is no message in this answer. Copy the whole answer, from the first heading to the end.")
+        known = "\n".join(facts(store, kind, app_id, request.get("text") or "", person=request.get("person")))
+        odd = list(dict.fromkeys(made_up(got["message"], known) + strangers(got["message"], known, False)))[:8]
+        people.take(store, request.get("person"), own(got["message"]))
+        return {"note": " ".join([re.sub(r"\s+", " ", own(got.get("note") or "")).strip()] + (["None of your sources has this, so check it: %s." % ", ".join(odd)] if odd else [])).strip(), "result": "", "done": ["message"]}
+    if kind in ("interview", "feedback"):
+        from . import practice
+        said, a = own(got.get(kind) or ""), store.app(app_id) if app_id else None
+        n = practice.add(store, app_id, pairs(said), "model") if kind == "interview" else practice.take_feedback(store, a, said)
+        if n:
+            return {"note": re.sub(r"\s+", " ", own(got.get("note") or "")).strip() or (practice.new_ones(n) if kind == "interview" else ""), "result": "", "done": [kind]}
+        if kind == "feedback":
+            raise StoreError("The app cannot tell which answers this is about. Copy the whole answer, from the first heading to the end.")
     if app_id:
         a, changes = store.app(app_id), {}
         odd = unfounded(store, a, got, "\n".join(facts(store, kind, app_id, request.get("text") or "")))  # before the draft becomes a part of them
@@ -595,7 +633,7 @@ def use(store, request, got):
                     pass
         if "letter" in done and documents.letter_pdf(store, store.app(app_id)) in ("missing", "old"):
             _print(lambda: documents.make_letter_pdf(store, app_id), done, extra)
-    shown = [(k, own(got[k])) for k in ("check", "advice", "interview", "reply", "changes") if got.get(k)]
+    shown = [(k, own(got[k])) for k in ("check", "advice", "interview", "project", "reply", "changes") if got.get(k)]
     if not app_id:
         shown += [(k, own(got[k])) for k in ("letter", "answers") if got.get(k)]
     result = shown[0][1] if len(shown) == 1 and shown[0][0] != "changes" else "\n\n".join("## %s\n%s" % (TITLES.get(k, k.capitalize()), v) for k, v in shown)
@@ -607,7 +645,7 @@ def use(store, request, got):
 
 # ---------------------------------------------------------------- doing requests with the connected model
 WRITING = {"prepare": "Write the drafts", "letter": "Write the letter", "answers": "Write the answers", "cv": "Adapt your CV", "check": "Compare the posting with your profile",
-           "interview": "Write the questions and answers", "other": "Write the answer"}
+           "interview": "Write the questions", "feedback": "Read your answers", "message": "Write the message", "project": "Think of a project", "other": "Write the answer"}
 CHECKING, PRINTING = "Check every statement against your CV", "Make the PDF files"
 AGAIN, TRIES = 1800, 4  # seconds until the app tries again by itself after a limit or when a job site did not answer, and how often it asks such a site
 LONGEST = 3600  # seconds after which nobody can still be doing a request
@@ -692,10 +730,10 @@ class Desk:
         profile = s.profile()
         choice = models.chosen(profile)
         short = (models.PROVIDERS.get(choice["provider"]) or {}).get("how") == "local"
-        if not app_id:
+        if not app_id or kind == "message":
             self._plan(r, [WRITING.get(kind, WRITING["other"])])
             self._step(self.work["steps"][0][0])
-            asked = question(s, kind, app_id, text, r.get("match") or "", short)
+            asked = question(s, kind, app_id, text, r.get("match") or "", short, r.get("person") or "")
             return use(s, r, parse(kind, self._ask(r, choice, asked)))
         a, writes = s.app(app_id), kind in WRITES
         with_cv = kind == "prepare" and (profile.get("auto") or {}).get("cv") and a.get("cv") != OWN_CV and bool(cvs_for(s, a, "cv"))

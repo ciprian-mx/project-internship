@@ -1,6 +1,6 @@
 # Assistants
 
-The app does its own searching, reading and scoring without any AI. An assistant writes: the letter, a CV for this posting, answers to a form's questions, a second opinion, questions for an interview. There are three ways to use one. You can change at any time, and requests that wait stay where they are.
+The app does its own searching, reading and scoring without any AI. An assistant writes: the letter, a CV for this posting, answers to a form's questions, a second opinion, messages to people, questions for an interview and feedback on your answers, a project that closes your skill gaps. There are three ways to use one. You can change at any time, and requests that wait stay where they are.
 
 ## 1. The app asks a model by itself
 
@@ -24,7 +24,7 @@ The desktop programs of the same makers are something else: the app needs the co
 
 ### Leave it to your assistant
 
-"Leave it to Claude", or whatever yours is called, stands on every application. The app then reads the posting and the form, asks the model for the letter, the answers and, if you want, a CV for this posting, checks what comes back and makes the PDF files. You see each step while it happens and can stop it. "Ask for something else" is for a single part, or for a wish such as "mention my robotics project".
+"Leave it to Claude", or whatever yours is called, stands on every application. The app then reads the posting and the form, asks the model for the letter, the answers and, if you want, a CV for this posting, checks what comes back and makes the PDF files. You see each step while it happens and can stop it. "Ask for something else" is for a single part, or for a wish such as "mention my robotics project". People, Practice and Skill gaps have buttons of their own for what an assistant can do there.
 
 Under Settings, Assistant, you choose what goes without asking:
 
@@ -52,7 +52,7 @@ Without a connection, press "Leave it to an assistant" or "Ask for something els
 
 ## 3. An assistant works in this folder
 
-Codex, Antigravity, Claude Code and Cursor can open the folder of the app. They read [AGENTS.md](../AGENTS.md), which explains the commands and the rules. Write "do my requests". In the Claude desktop app, open a chat, choose "Add folder" in the + menu and pick this folder. Two kinds of requests need this way, because they need a browser: filling in a form together with you, and reading postings on sites that refuse programs. If Codex, Antigravity or Claude Code is on your computer, "Do it with" opens it in this folder with the task.
+Codex, Antigravity, Claude Code and Cursor can open the folder of the app. They read [AGENTS.md](../AGENTS.md), which explains the commands and the rules. Write "do my requests". In the Claude desktop app, open a chat, choose "Add folder" in the + menu and pick this folder. Two kinds of requests need this way, because they need a browser: filling in a form together with you, and reading postings on sites that refuse programs. It is also the way to have your mail read (see [below](#your-mail)). If Codex, Antigravity or Claude Code is on your computer, "Do it with" opens it in this folder with the task.
 
 An assistant in the folder sees everything in `private/`, your name included. The other two ways send only what a request needs.
 
@@ -79,4 +79,14 @@ If your assistant has scheduled tasks and can open this folder, this text is a g
 
 > Every evening, work in my internship folder and follow its AGENTS.md. Run python3 -m app routine --minutes 2, then do the open requests (python3 -m app requests). Then tell me in a few lines what is ready to send, what is due in the next seven days and which new postings fit best (python3 -m app matches). Do not send, submit or delete anything.
 
-Your computer has to be on and online at that time, because the folder is on it. If you also connect your mail, the assistant can look for answers from companies and update the stages. Ask it to only read.
+Your computer has to be on and online at that time, because the folder is on it.
+
+### Your mail
+
+The app never connects to a mailbox. There are three ways to keep it up to date:
+
+- **Paste.** Copy an email from any inbox and paste it under Applications, "Paste an email". The app finds the application, the stage and the date.
+- **Let your assistant read.** If its program can connect to your mail, add this to the text above: "Read my mail for answers from companies since the last time and note them with python3 -m app mail. Only read: do not answer, move or delete anything."
+- **One inbox for all.** If you applied with a second address, such as the one from your university, let that inbox forward to the one that your assistant reads. Some universities do not allow this. Then the app reminds you every two days to look there yourself.
+
+Tell the app which addresses you use, and who reads each one, on the same page.

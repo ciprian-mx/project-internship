@@ -41,18 +41,24 @@ export async function setStage(a, status) {
     toast(`${a.company}: ${stageName(status)}.`, { action: () => act("app", { id: a.id, changes: { status: before, applied: a.applied || "" } }) });
 }
 
+/** Notes that an application went out. “Undo” puts everything back as it was. */
+export async function noteSent(a, { day = S.d.today, remind = true, undone } = {}) {
+  const r = await act("sent", { id: a.id, date: day, remind });
+  if (!r) return false;
+  toast(`${a.company} is sent. Well done.`, { action: async () => {
+    if (r.task) await post("task_delete", { id: r.task.id }).catch(() => 0);
+    await act("app", { id: a.id, changes: { status: "wish", applied: "", due: a.due || "", next: a.next || "" } });
+    if (undone) undone();
+  } });
+  return true;
+}
+
 export function markSent(a, after) {
   const day = field("Sent on", S.d.today, null, { type: "date" });
   const remind = h("input", { type: "checkbox", checked: true });
   dialog(`${a.company}: sent`, [a.left.length > 0 && h("p.bad", `This was still open: ${a.left.join(", ")}.`), day, h("label.check", remind, "Remind me to follow up after two weeks")], (close) => [button("Cancel", close), button("Mark as sent", async () => {
-    const r = await act("sent", { id: a.id, date: day.querySelector("input").value, remind: remind.checked });
-    if (!r) return;
+    if (!(await noteSent(a, { day: day.querySelector("input").value, remind: remind.checked, undone: after }))) return;
     close();
-    toast(`${a.company} is sent. Well done.`, { action: async () => {
-      if (r.task) await post("task_delete", { id: r.task.id }).catch(() => 0);
-      await act("app", { id: a.id, changes: { status: "wish", applied: "", due: a.due || "", next: a.next || "" } });
-      if (after) after();
-    } });
     if (after) after();
   }, "sent")]);
 }
@@ -139,8 +145,8 @@ export const dropZone = (text, label, onfiles, accept = "", kind = "") => h("div
 export const size = (n) => (n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1e3))} KB`);
 
 // ---------------------------------------------------------------- jump to (Ctrl+K)
-const PAGES = [["Today", "#/today"], ["Find internships", "#/find"], ["Applications", "#/applications"], ["About me", "#/profile/me"], ["CVs", "#/profile/cvs"], ["Answers", "#/profile/answers"], ["What I look for", "#/settings/search"],
-  ["Companies and sources", "#/settings/sources"], ["Connect an assistant", "#/settings/assistant"], ["Backup, look and data", "#/settings/data"], ["Assistant", "#/assistant"], ["Tips", "#/tips"]];
+const PAGES = [["Today", "#/today"], ["Find internships", "#/find"], ["Applications", "#/applications"], ["Sending session", "#/session"], ["Paste an email from a company", "#/mail"], ["Inboxes", "#/mail"], ["About me", "#/profile/me"], ["CVs", "#/profile/cvs"], ["Answers", "#/profile/answers"], ["What I look for", "#/settings/search"],
+  ["Companies and sources", "#/settings/sources"], ["Connect an assistant", "#/settings/assistant"], ["Backup, look and data", "#/settings/data"], ["Assistant", "#/assistant"], ["People", "#/people"], ["What works for you", "#/improve/works"], ["Skill gaps", "#/improve/skills"], ["Practice for tests and interviews", "#/improve/practice"], ["Tips", "#/improve/tips"]];
 export function jumpTo() {
   if (document.querySelector("dialog.finder")) return;
   const input = h("input", { type: "search", placeholder: "Company, role or page", "aria-label": "Jump to an application, a posting or a page", autocomplete: "off" });

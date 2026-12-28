@@ -54,7 +54,7 @@ function wanted() {
   const count = {};
   for (const m of Object.values(S.d.matches)) if (m.state === "new" && m.rated && m.rated.sure) for (const x of m.rated.lacks) if (!x.includes(" or ")) count[x] = (count[x] || 0) + 1;
   const top = Object.entries(count).filter((x) => x[1] > 2).sort((a, b) => b[1] - a[1]).slice(0, 8);
-  return top.length > 0 && h("p.soft", "Often asked for in your new postings, and not on your list: ", top.map(([x, n]) => `${x} (${n})`).join(", "), ". Add one only when you can talk about it in an interview.");
+  return top.length > 0 && h("p.soft", "Often asked for in your new postings, and not on your list: ", top.map(([x, n]) => `${x} (${n})`).join(", "), ". Add one only when you can talk about it in an interview. ", h("a", { href: "#/improve/skills" }, "All skill gaps"));
 }
 
 /** For every place you look at: what the app knows from your citizenship, and where you can say it better. */

@@ -3,13 +3,16 @@ import { S, act, button, date, days, due, grade, h, head, kept, link, list, load
 import { formButton, isOpened, markSent, progress, searchButton, setDone } from "./parts.js";
 import { isBusy, isOpen, prepareMany, request } from "./assistant.js";
 import { connected, who } from "./connect.js";
+import { toWrite } from "./people.js";
 import { gapsInProfile } from "./profile.js";
+import { looked } from "./mail.js";
+import { sessionButton } from "./session.js";
 
 const stage = { oa: "Do the assessment", interview: "Prepare the interview", offer: "Answer the offer" };
 
 const first = (a) => [a.due, a.deadline].filter(Boolean).sort()[0] || "";
-/** Applications with nothing left to do but to send them, the most urgent first. */
-const ready = () => S.d.apps.filter((a) => a.status === "wish" && !a.left.length && !(a.opens > S.d.today) && !(a.fit && a.fit.verdict === "closed" && !a.checked)).sort((x, y) => (first(x) || "9").localeCompare(first(y) || "9") || x.company.localeCompare(y.company));
+/** Applications with nothing left to do but to send them, in the order of a sending session. */
+const ready = () => S.d.session.ready.map((id) => S.d.byId[id]);
 
 export function todo() {
   const items = [], done = new Set(ready());
@@ -19,8 +22,10 @@ export function todo() {
     if (a.status === "wish" && day) {
       const text = [a.opens > S.d.today && `opens on ${date(a.opens)}`, a.next || (r ? `${connected()} prepares it` : a.left.length ? list(a.left) : "ready to send")].filter(Boolean).join(", ");
       items.push({ day, title: a.company, text: a.role ? `${a.role}: ${text}` : text, href: `#/app/${a.id}`, deadline: a.deadline === day });
-    } else if (stage[a.status]) {
+    } else if (stage[a.status] && !a.waits) {
       items.push({ day: day || "9999", title: a.company, text: `${stage[a.status]}${a.next ? ": " + a.next : ""}`, href: `#/app/${a.id}`, hot: true });
+      const now = a.practice ? a.practice.today : [];
+      if (now.length) items.push({ day: S.d.today, title: `Practise for ${a.company}`, text: `${list(now.map((s, i) => (i ? s.do.charAt(0).toLowerCase() + s.do.slice(1) : s.do)))}, ${plural(now.reduce((n, s) => n + s.min, 0), "minute")}`, href: `#/app/${a.id}/practice`, calm: true });
     }
   }
   for (const [id, t] of Object.entries(S.d.tasks)) {
@@ -28,10 +33,13 @@ export function todo() {
     const a = S.d.byId[t.app];
     items.push({ day: t.due || "9999", title: t.title, text: a ? `${a.company}${a.role ? ", " + a.role : ""}` : "", href: a ? `#/app/${a.id}` : "", task: id });
   }
+  for (const p of toWrite()) items.push({ day: p.next, title: `Write to ${p.name}`, text: p.state === "written" ? `${p.company}: no answer so far` : p.company, href: `#/people/${p.id}` });
+  for (const address of S.d.look) items.push({ day: S.d.today, title: `Look into ${address}`, text: "Did a company write? Copy the email and paste it here.", href: "#/mail", inbox: address, calm: true });
   return items.sort((x, y) => x.day.localeCompare(y.day) || (y.hot ? 1 : 0) - (x.hot ? 1 : 0));
 }
 
-function headline(items, out) {
+function headline(all, out) {
+  const items = all.filter((x) => !x.calm); // practice is on the list, but it is not a deadline
   const late = items.filter((x) => x.day < S.d.today);
   if (out.length && !late.some((x) => x.hot)) return out.length === 1 ? `${out[0].company} is ready to send.` : `${out.length} applications are ready to send.`;
   const next = items.find((x) => x.day >= S.d.today && x.day !== "9999");
@@ -46,7 +54,7 @@ function headline(items, out) {
 
 function row(x) {
   return h("li.todo", { class: x.day < S.d.today ? "is-late" : "" },
-    x.task ? h("input", { type: "checkbox", "aria-label": `Done: ${x.title}`, onchange: () => setDone(x.task, true) }) : h("span.square", { "aria-hidden": "true" }),
+    x.task || x.inbox ? h("input", { type: "checkbox", "aria-label": `Done: ${x.title}`, onchange: () => (x.task ? setDone(x.task, true) : looked(x.inbox)) }) : h("span.square", { "aria-hidden": "true" }),
     h(x.href ? "a.what" : "div.what", x.href ? { href: x.href } : {}, h("b", x.title), x.text && h("span", x.text)),
     h("div.when", x.day === "9999" ? h("span.due", "no date") : due(x.day), x.deadline && h("small", "deadline")));
 }
@@ -55,7 +63,7 @@ const open = { later: false };
 
 /** One application that only waits for you to send it. */
 const outgoing = (a) => h("li.todo.out", h("a.what", { href: `#/app/${a.id}` }, h("b", a.company), h("span", [a.role, first(a) && [", ", a.deadline === first(a) ? "it closes " : "you wanted to send it ", due(first(a))]])),
-  h("div.row", a.form_url && formButton(a, isOpened(a) ? "Open it again" : "Open the form", isOpened(a) ? "small" : "small primary"), button("Mark as sent", () => markSent({ ...a }), isOpened(a) ? "small sent" : "small")));
+  h("div.row", a.form_url && formButton(a, isOpened(a) ? "Open it again" : "Open the form", "small"), button("Mark as sent", () => markSent({ ...a }), isOpened(a) ? "small sent" : "small")));
 
 export function render() {
   const items = todo(), out = ready();
@@ -63,10 +71,10 @@ export function render() {
   const later = items.filter((x) => x.day === "9999" || days(x.day) > 16), dated = items.some((x) => x.day !== "9999");
   return h("div.columns",
     h("div",
-      head(headline(items, out), "", !out.length && items[0] && items[0].href && items[0].day !== "9999" && h("a.btn.primary", { href: items[0].href }, items[0].task ? "Open the application" : `Continue with ${items[0].title}`)),
+      head(headline(items, out), "", out.length > 0 && sessionButton("primary"), !out.length && items[0] && items[0].href && items[0].day !== "9999" && h("a.btn.primary", { href: items[0].href }, items[0].task ? "Open the application" : `Continue with ${items[0].title}`)),
       h("div.leaf",
         steps(),
-        out.length > 0 && h("section", h("h2", "Ready to send"), h("ul.todos", out.map(outgoing))),
+        out.length > 0 && h("section", h("h2", "Ready to send"), h("ul.todos", out.slice(0, 5).map(outgoing)), out.length > 5 && h("p", h("a", { href: "#/session" }, `And ${out.length - 5} more`))),
         groups.map(([name, test]) => {
           const rows = items.filter((x) => x.day !== "9999" && test(days(x.day)));
           return rows.length > 0 && h("section", h("h2", name), h("ul.todos", rows.map(row)));
@@ -146,17 +154,15 @@ const about = (x) => [h("p", x.text), x.link && h("p", link(x.link, x.link_text 
 const plan = async (x) => { if (await act("task", { fields: { title: x.title, due: x.due || "" } })) toast("It is on the Today page."); };
 function tip() {
   const x = S.d.ideas.find((i) => !i.done);
-  return x && h("section", h("h2", "A tip"), h("p", h("b", x.title), h("br"), x.text.split(/(?<=[.?!])\s/).slice(0, 2).join(" ")), h("div.row", button("Done", () => act("idea", { id: x.id, done: true }), "small"), h("a", { href: "#/tips" }, "All tips")));
+  return x && h("section", h("h2", "A tip"), h("p", h("b", x.title), h("br"), x.text.split(/(?<=[.?!])\s/).slice(0, 2).join(" ")), h("div.row", button("Done", () => act("idea", { id: x.id, done: true }), "small"), h("a", { href: "#/improve/tips" }, "All tips")));
 }
 
-export const tips = {
-  title: () => "Tips",
-  render() {
-    const row = (x) => h("li.tip", { class: x.done ? "done" : "" }, h("input", { type: "checkbox", checked: !!x.done, "aria-label": `Done: ${x.title}`, onchange: (e) => act("idea", { id: x.id, done: e.target.checked }) }),
+/** All tips, for the page Improve. */
+export function tipList() {
+  const row = (x) => h("li.tip", { class: x.done ? "done" : "" }, h("input", { type: "checkbox", checked: !!x.done, "aria-label": `Done: ${x.title}`, onchange: (e) => act("idea", { id: x.id, done: e.target.checked }) }),
       h("div", h("b", x.title), about(x), !x.done && h("button.link", { type: "button", "aria-label": `Make a task: ${x.title}`, onclick: () => plan(x) }, "Make it a task")));
-    const open_ = S.d.ideas.filter((x) => !x.done), done = S.d.ideas.filter((x) => x.done);
-    return h("div.slim", head("Tips", "Ways to raise your chances, the most useful first."), h("div.leaf", h("ul", open_.map(row)), done.length > 0 && h("details", h("summary", `Done (${done.length})`), h("ul", done.map(row)))));
-  },
-};
+  const open_ = S.d.ideas.filter((x) => !x.done), done = S.d.ideas.filter((x) => x.done);
+  return h("div.slim", h("div.leaf", h("ul", open_.map(row)), done.length > 0 && h("details", h("summary", `Done (${done.length})`), h("ul", done.map(row)))));
+}
 
 export const title = () => "Today";

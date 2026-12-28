@@ -93,8 +93,9 @@ class Matches(WithStore):
     def test_saving_and_tidying(self):
         old = (dt.date.today() - dt.timedelta(days=60)).isoformat()
         base = {"company": "Acme", "title": "ML Intern", "location": "Berlin", "region": "EU", "url": "https://acme.example/1", "kind": "job", "state": "new", "found": today(), "score": 80}
-        self.store.add_matches({"a": base, "b": dict(base, title="Old one", found=old, state="dismissed")})
+        self.store.add_matches({"a": dict(base, posted=old), "b": dict(base, title="Old one", found=old, state="dismissed")})
         a = self.store.save_match("a")
+        self.assertEqual(a["posted"], old)  # to know later how soon you applied
         self.assertEqual(self.store.matches()["a"]["app"], a["id"])
         self.assertEqual(self.store.save_match("a")["id"], a["id"])
         self.store.add_matches({"a": dict(base, score=90)})
@@ -121,6 +122,7 @@ class Profile(WithStore):
         self.assertEqual((p["search"]["roles"], p["search"]["words"], p["search"]["sources"], p["work"]), ({"software": 2, "research": 2, "data": 1}, {"wind energy": 3}, {}, {}))
 
     def test_what_is_typed_is_checked(self):
+        self.assertEqual([self.store.save_profile({"session_minutes": n})["session_minutes"] for n in ("25", 999, "")], [25, 180, 15])
         p = self.store.save_profile({"person": {"github": "github.com/nora", "country": "Deutschland"}, "skills": "Python, SQL; python-docx\nPython", "search": {"regions": {"usa": 2, "Lisbon": 9}, "new_per_day": "900"}})
         self.assertEqual((p["person"]["github"], p["person"]["country"], p["skills"]), ("https://github.com/nora", "Germany", ["Python", "SQL", "python-docx"]))
         self.assertEqual((p["search"]["regions"]["US"], p["search"]["regions"]["Lisbon"], p["search"]["new_per_day"]), (2, 3, 200))

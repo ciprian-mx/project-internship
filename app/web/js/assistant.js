@@ -14,11 +14,11 @@ const close = (r) => act("request_close", { id: r.id });
 
 // ---------------------------------------------------------------- leaving something to it
 /** One press: the assistant does it. When none is connected yet, the app first helps with that, and then this goes on by itself. */
-export async function leave(kind, { app, match, text = "", quiet } = {}) {
-  const r = await act("request", { kind, app: app ? app.id : "", match: match ? match.id : "", text });
+export async function leave(kind, { app, match, person = "", text = "", quiet } = {}) {
+  const r = await act("request", { kind, app: app ? app.id : "", match: match ? match.id : "", person, text });
   if (!r) return;
   if (r.by !== "model") kept.get("wait") && S.d.helper === "folder" ? toast("It waits for your assistant in the folder of this app.", { action: () => connectFirst(r), label: "Begin now" }) : connectFirst(r);
-  else if (!quiet && !location.hash.includes(r.app || "-")) toast(`${connected()} is on it.`, { action: () => (location.hash = "#/assistant"), label: "Look" });
+  else if (!quiet && !location.hash.includes(r.person || r.app || "-")) toast(`${connected()} is on it.`, { action: () => (location.hash = "#/assistant"), label: "Look" });
   return r;
 }
 
@@ -37,7 +37,7 @@ function connectFirst(...all) {
 
 /** Asks for something with a few words about it: for an application ({app}), a posting ({match}) or in general. */
 export function ask(kind, { app, match } = {}) {
-  const about = app || match, kinds = Object.entries(S.d.request_kinds).filter(([k]) => (app ? k !== "read" : match ? ["check", "other"].includes(k) : ["other", "read"].includes(k)));
+  const about = app || match, kinds = Object.entries(S.d.request_kinds).filter(([k]) => (app ? !["read", "message", "project", "feedback"].includes(k) : (match ? ["check", "other"] : ["other", "read", "project"]).includes(k)));
   const pick = field("What should be done?", kind, null, { options: kinds }), text = field("What to keep in mind", "", null, { rows: 3, placeholder: "For example: mention my robotics project, keep it under 200 words" });
   const select = pick.querySelector("select"), seen = h("pre", "Loading"), foot = h("div.row.end"), body = h("div.ask", pick, text);
   const value = () => ({ kind: select.value, app: app ? app.id : "", match: match ? match.id : "", text: text.querySelector("textarea").value.trim() });
@@ -90,7 +90,7 @@ async function takeAnswer(r, text, el) {
 // ---------------------------------------------------------------- the slip on top of an application
 export const WRITES = ["prepare", "letter", "answers", "cv"];
 const DOES = { prepare: "is preparing this application", letter: "is writing the letter", answers: "is answering the questions of the form", cv: "is adapting your CV" };
-const MADE = { letter: "the letter", answers: "the answers", cv: "the CV", pdf: "the PDF" };
+const MADE = { letter: "the letter", answers: "the answers", cv: "the CV", pdf: "the PDF", message: "the message", interview: "new questions under Practice", feedback: "what it says about your answers, under Practice" };
 const made = (r) => (r.changed || []).map((x) => MADE[x] || x).join(", ");
 const marks = (steps) => h("ol.marks", steps.map(([name, state]) => h("li", { class: state, "aria-current": state === "now" ? "step" : null }, name)));
 
@@ -135,11 +135,11 @@ export function slip(a, alone = "") {
 
 // ---------------------------------------------------------------- one request, wherever it is shown
 export function request(r, { bare } = {}) {
-  const a = S.d.byId[r.app], m = r.match && S.d.matches[r.match], name = connected(), title = small(S.d.request_kinds[r.kind] || r.kind), folder = inFolder(r.kind), working = isBusy(r), now = desk().request === r.id;
+  const a = S.d.byId[r.app], m = r.match && S.d.matches[r.match], to = r.person && S.d.people[r.person], name = connected(), title = small(S.d.request_kinds[r.kind] || r.kind), folder = inFolder(r.kind), working = isBusy(r), now = desk().request === r.id;
   const paste = () => { const box = h("div.ask"), d = dialog("Copy and paste", box, () => []); copyQuestion(r, null, box).then((ok) => ok || d.close()); };
   const task = async (e) => { const p = await act("prompt", { id: r.id }, { quiet: true }); if (p) copy(p.text, e.target, "Copied. Give it to the assistant that works in the folder of this app."); };
   return h("li.request", { class: working ? "working" : r.status },
-    h("p", h("b", bare ? S.d.request_kinds[r.kind] : [a ? h("a", { href: `#/app/${a.id}` }, a.company) : m ? h("a", { href: `#/find/${r.match}` }, m.company) : "General", ": ", title]), h("small", clock(r.done || r.created))),
+    h("p", h("b", bare ? S.d.request_kinds[r.kind] : [to ? h("a", { href: `#/people/${r.person}` }, to.name) : a ? h("a", { href: `#/app/${a.id}` }, a.company) : m ? h("a", { href: `#/find/${r.match}` }, m.company) : "General", ": ", title]), h("small", clock(r.done || r.created))),
     r.text && h("p.soft", r.text),
     now ? marks(desk().steps || []) : working && h("p.soft", desk().paused ? "Has to wait." : "Is next in line."),
     r.problem && r.status === "open" && h("p.bad", r.problem),
@@ -195,7 +195,9 @@ export function news() {
   const done = S.d.requests.filter((r) => r.status === "done" && r.by === "model").map((r) => r.id), fresh = known && S.d.requests.find((r) => !known.has(r.id) && done.includes(r.id));
   known = new Set(done);
   if (!fresh || (fresh.app && location.hash.includes(fresh.app))) return;
-  const a = S.d.byId[fresh.app];
+  const a = S.d.byId[fresh.app], to = fresh.person && S.d.people[fresh.person];
+  if (to) return location.hash.includes(fresh.person) ? undefined : toast(`The message to ${to.name} is written.`, { action: () => (location.hash = `#/people/${fresh.person}`), label: "Look" });
+  if (a && !WRITES.includes(fresh.kind)) return toast(`${a.company}: ${fresh.name} is done.`, { action: () => (location.hash = `#/app/${a.id}${["interview", "feedback"].includes(fresh.kind) ? "/practice" : ""}`), label: "Look" });
   toast(a ? (a.left.length ? `${a.company}: ${fresh.name} is done. Left for you: ${a.left.join(", ")}.` : `${a.company} is ready to send.`) : `${fresh.name} answered.`, { action: () => (location.hash = a ? `#/app/${a.id}` : "#/assistant"), label: "Look" });
 }
 

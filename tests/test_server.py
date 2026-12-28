@@ -2,6 +2,7 @@ import base64
 import contextlib
 import io
 import json
+import os
 import shutil
 import socket
 import tempfile
@@ -86,9 +87,21 @@ class Server(Running):
         answer = json.loads(self.ask("/api/sent", {"id": "acme", "date": "2026-12-22", "remind": True}, **head)[1])
         self.assertEqual((answer["app"]["applied"], answer["task"]["due"]), ("2026-12-22", "2027-01-05"))
 
+    def test_a_sending_session(self):
+        self.store.add_matches({"m1": {"company": "Quay", "title": "ML Intern", "state": "saved", "app": "quay-ml-intern", "posted": "2026-12-01", "found": "2026-12-02"}})
+        for name in ("Acme", "Quay"):
+            self.store.create_app({"company": name, "role": "ML Intern", "cv": "General.pdf", "deadline": "2020-01-01" if name == "Acme" else ""})
+        d = self.all()
+        self.assertEqual(d["session"], {"ready": ["quay-ml-intern"], "nearly": [], "old": [["acme-ml-intern", "The deadline has passed"]]})
+        self.assertEqual({a["id"]: a["posted"] for a in d["apps"]}, {"acme-ml-intern": "", "quay-ml-intern": "2026-12-01"})  # an application from an earlier version finds its posting
+        self.do("session", {"sent": 3, "minutes": 14})
+        self.assertEqual([(x["sent"], x["minutes"]) for x in self.do("session", {"sent": 1, "minutes": 5}) and self.all()["state"]["sessions"]], [(1, 5), (3, 14)])
+
     def test_a_newer_version_takes_over(self):
-        port = self.server.server_address[1]
-        self.app.stop = lambda: (self.server.shutdown(), self.server.server_close())
+        server = make_server(self.app, 20000 + os.getpid() % 9000, 200)  # a port that no other test takes over in the meantime
+        port = server.server_address[1]
+        threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+        self.app.stop = lambda: (server.shutdown(), server.server_close())
         self.assertEqual((running_at(port)["folder"], running_at(port)["version"]), (str(self.store.root), __version__))
         self.assertFalse(take_over(port, "wrong"))
         self.assertTrue(take_over(port, self.app.token))
@@ -429,6 +442,57 @@ class Demo(Running):
         for name, body in (("assistant", {"provider": "codex"}), ("look_up", {"url": "https://example.com"}), ("follow", {"url": "https://example.com"}), ("search", {}), ("sign_in", {"provider": "codex"}), ("hand", {"kind": "read"}), ("form", {"id": a})):
             with self.assertRaisesRegex(AssertionError, "demo", msg=name):
                 self.do(name, body)
+
+
+class Emails(Running):
+    EMAIL = "From: Fathom Grid <jobs@fathomgrid.example>\nTo: nora@uni.example\nSubject: Coding test\n\nHi Nora-Lin,\nplease complete our coding assessment within 7 days. It takes 90 minutes."
+
+    def setUp(self):
+        super().setUp()
+        self.store.save_profile({"inboxes": [{"address": "nora@uni.example"}]})
+        self.id = self.store.create_app({"company": "Fathom Grid", "role": "Backend Intern", "status": "applied"})["id"]
+
+    def test_pasted_saved_and_undone(self):
+        before = self.store.snapshot(self.id)
+        page = '<p>Hi, <a href="https://www.hackerrank.example/test/1">Start the test</a></p>'
+        x = self.do("mail_read", {"text": self.EMAIL, "html": page})
+        self.assertEqual(("test", self.id, "nora@uni.example", "https://www.hackerrank.example/test/1", "90 minutes"), (x["kind"], x["app"], x["inbox"], x["link"], x["length"]))
+        self.assertEqual(before, self.store.snapshot(self.id))
+        r = self.do("mail", {k: v for k, v in x.items() if k != "text"})
+        a = next(a for a in self.all()["apps"] if a["id"] == self.id)
+        self.assertEqual(("oa", "nora@uni.example", x["due"]), (a["status"], a["inbox"], a["due"]))
+        self.assertNotIn("back", r)
+        self.do("mail_undo", {"undo": r["undo"]})
+        now = self.store.snapshot(self.id)
+        self.assertEqual((before["app"], before["tasks"]), (now["app"], now["tasks"]))
+        with self.assertRaises(AssertionError):  # only once
+            self.do("mail_undo", {"undo": r["undo"]})
+
+    def test_a_file_and_a_new_company(self):
+        data = ("From: Quarry Robotics <jobs@quarry.example>\r\nSubject: Thank you for applying to Quarry Robotics\r\nMIME-Version: 1.0\r\nContent-Type: text/plain\r\n\r\nWe have received your application for the Data Intern position.").encode()
+        status, text = self.ask("/api/upload?to=mail&name=x.eml", data, **{"X-Token": self.app.token})
+        x = json.loads(text)
+        self.assertEqual((200, "", "Quarry Robotics", "Data Intern"), (status, x["app"], x["company"], x["role"]))
+        r = self.do("mail", x)
+        self.assertTrue(r["new"])
+        self.do("mail_undo", {"undo": r["undo"]})
+        self.assertNotIn(r["id"], self.store.app_ids())
+
+    def test_sent_in_the_meantime(self):
+        wish = self.store.create_app({"company": "Tern Compute", "role": "Research Intern"})["id"]
+        asked = self.store.add_request("letter", wish)["id"]
+        self.do("mail", {"kind": "received", "app": wish, "date": "2026-12-01"})
+        self.assertEqual(("applied", "2026-12-01"), (self.store.app(wish)["status"], self.store.app(wish)["applied"]))
+        self.assertEqual("cancelled", next(r["status"] for r in self.store.requests() if r["id"] == asked))
+
+    def test_the_inboxes(self):
+        self.assertEqual(["nora@uni.example"], self.all()["look"])
+        self.do("inbox", {"address": "nora@uni.example"})
+        self.assertEqual([], self.all()["look"])
+        self.do("inbox", {"address": "nora@uni.example", "day": ""})
+        self.assertEqual(["nora@uni.example"], self.all()["look"])
+        x = json.loads(self.ask("/api/mail")[1])
+        self.assertEqual(("nora@example.com", "nora@uni.example"), (x["main"], x["inboxes"][0]["address"]))
 
 
 if __name__ == "__main__":

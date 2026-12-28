@@ -20,7 +20,7 @@ function search() {
   const s = S.d.profile.search || {};
   return [criteria(S.d.profile, (changes) => act("profile", { changes })),
     h("section", h("h2", "How much"), h("div.grid", number("New postings per search", s.new_per_day ?? 40, 1, 200, (v) => ({ search: { new_per_day: v } }), "The best ones first"), number("Of these, startups at most", s.startups_per_day ?? 15, 0, 200, (v) => ({ search: { startups_per_day: v } })),
-      number("Applications I want to send each week", S.d.profile.goal_per_week ?? 5, 0, 99, (v) => ({ goal_per_week: v })))),
+      number("Applications I want to send each week", S.d.profile.goal_per_week ?? 5, 0, 99, (v) => ({ goal_per_week: v })), number("Minutes of a sending session", S.d.profile.session_minutes ?? 15, 1, 180, (v) => ({ session_minutes: v })))),
     h("section", h("h2", "When"), tick("Search by itself once a day while the app is open", s.every_day !== false, (on) => save({ search: { every_day: on } })),
       h("details", h("summary", "Search also when the app is closed"), h("p", "Let your computer run this command once a day, in the folder of the app. It searches, lets a connected model do what is waiting, and saves a backup."),
         h("p.command", `${S.d.command} routine`), h("div.row", button("Copy the command", (e) => copy(`${S.d.command} routine`, e.target, "The command is copied."), "small"), button("Copy the folder", (e) => copy(S.d.program, e.target, "The path is copied."), "small")),

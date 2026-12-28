@@ -3,9 +3,9 @@
 private/
   profile.json            who you are, when you are free, what to search for
   answers.json            answers to common questions, ready to copy
-  tasks.json, matches.json, ideas.json, seen.json, state.json
+  tasks.json, matches.json, ideas.json, people.json, practice.json, seen.json, state.json
   cvs/                    your CV versions (PDF, with their sources if you like)
-  applications/<id>/      application.json, letter.md, posting.txt and the files to upload
+  applications/<id>/      application.json, letter.md, posting.txt, practice.json and the files to upload
   claude/requests.json    what you asked your assistant to do from the app
   keys.json               the key of a model that you connected; never in backups and never shown again
   trash/, backups/        nothing is deleted for good
@@ -33,15 +33,17 @@ STATUS_NAMES = {"wish": "To apply", "applied": "Applied", "oa": "Assessment", "i
 MATCH_STATES = ["new", "saved", "dismissed", "closed", "gone"]
 TASK_KINDS = ["oa", "interview", "follow-up", "other"]
 REQUEST_KINDS = {"prepare": "Prepare the application", "letter": "Write or improve the letter", "answers": "Answer the form's questions", "cv": "Adapt my CV", "check": "Check the posting",
-                 "interview": "Prepare for the interview", "fill": "Fill in the form with me", "read": "Read the postings that the app could not read", "other": "Something else"}
+                 "interview": "Prepare for the assessment or interview", "feedback": "Say what would make my answers better", "message": "Write a message to a person", "project": "Think of a project that closes my skill gaps", "fill": "Fill in the form with me", "read": "Read the postings that the app could not read", "other": "Something else"}
 APP_FIELDS = {"company", "role", "location", "url", "region", "kind", "tag", "status", "due", "deadline", "applied", "next", "notes", "mail", "source",
-              "letter", "cv", "fit", "answers", "form", "check", "checked", "pay", "dates", "opens"}
-DATES = {"due", "deadline", "applied", "opens"}
+              "letter", "cv", "fit", "answers", "form", "check", "checked", "pay", "dates", "opens", "posted", "waits", "inbox"}
+DATES = {"due", "deadline", "applied", "opens", "posted", "waits"}  # waits: the day of a test or an interview that you wait to hear about
 MAX_LOG = 60
 OWN_CV = "own"  # the application has its own CV file instead of one from the library
 OWN_FILE = "own_cv.pdf"  # that file; what you upload is a copy of it under a neutral name
 OWN_TEXT = "own_cv.md"  # its text, when the app made the PDF
 KEYS = "keys.json"
+PRACTICE = "practice.json"  # answers and plans for assessments and interviews, for one application or for all
+INSIDE = ("application.json", "letter.md", PRACTICE)  # files of an application that the app writes and does not list
 APART = ("backups", "trash", ".cache", KEYS)  # never in a backup
 LEVELS = ("bachelor", "master", "phd")
 # Parts of the profile that are lists of your own choices: a value of None takes an entry away.
@@ -176,30 +178,58 @@ class Store:
             write_json(self.app_dir(new_id) / "application.json", a)
             return dict(a, id=new_id)
 
-    def update_app(self, app_id, changes, log=None, quiet=False):
-        """quiet is for what the app notices by itself: it does not count as your last change."""
+    def update_app(self, app_id, changes, log=None, quiet=False, day=""):
+        """quiet is for what the app notices by itself: it does not count as your last change. day is when it happened, if that was not today."""
         with self.lock:
             a = self.app(app_id)
             a.pop("id")
-            new = clean_app(changes)
+            new, day = clean_app(changes), day if is_date(day) and day < today() else ""
             entries = [log] if log else []
             if "status" in new and new["status"] != a.get("status"):
                 entries.append("%s (was %s)" % (STATUS_NAMES[new["status"]], STATUS_NAMES.get(a.get("status"), "not set").lower()))
                 if a.get("status") == "wish" and new["status"] not in ("wish", "withdrawn", "hold") and not a.get("applied") and not new.get("applied"):
-                    new["applied"] = today()
+                    new["applied"] = day or today()
                 if new["status"] == "wish":
                     new.setdefault("applied", "")
+                new.setdefault("waits", "")
+            elif new.get("due"):
+                new.setdefault("waits", "")  # there is a next date, so you do not wait any more
             a.update(new)
             if not quiet:
                 a["updated"] = today()
             for t in entries:
-                a["log"] = ([{"d": today(), "t": str(t)[:300]}] + list(a.get("log") or []))[:MAX_LOG]
+                a["log"] = [{"d": day or today(), "t": str(t)[:300]}] + list(a.get("log") or [])
+            if day and entries:
+                a["log"].sort(key=lambda x: str(x.get("d") or ""), reverse=True)  # the newest first, also when you add something older
+            a["log"] = list(a.get("log") or [])[:MAX_LOG]
             write_json(self.app_dir(app_id) / "application.json", a)
-            if new.get("status") in ("rejected", "withdrawn", "offer"):
-                self._close_follow_ups(app_id)
+            if new.get("status") in ("oa", "interview", "offer", "rejected", "withdrawn"):  # they answered, or you no longer wait
+                self.close_follow_ups(app_id)
             return dict(a, id=app_id)
 
-    def _close_follow_ups(self, app_id):
+    def save_practice(self, app_id, data):
+        """What you do to prepare for an assessment or an interview; without an application what is the same for all."""
+        with self.lock:
+            if app_id:
+                self.app(app_id)  # it has to exist
+            write_json(self.app_dir(app_id) / PRACTICE if app_id else self.path(PRACTICE), data)
+
+    def snapshot(self, app_id):
+        """An application with its plan and its tasks as they are now, to undo what comes next."""
+        with self.lock:
+            a = self.app(app_id)
+            a.pop("id")
+            return {"app": a, "practice": self.read("applications/%s/%s" % (app_id, PRACTICE), {}), "tasks": {k: t for k, t in self.tasks().items() if t.get("app") == app_id}}
+
+    def put_back(self, app_id, was):
+        with self.lock:
+            self.app(app_id)
+            write_json(self.app_dir(app_id) / "application.json", was["app"])
+            if was["practice"] or (self.app_dir(app_id) / PRACTICE).is_file():
+                write_json(self.app_dir(app_id) / PRACTICE, was["practice"])
+            write_json(self.path("tasks.json"), dict({k: t for k, t in self.tasks().items() if t.get("app") != app_id}, **was["tasks"]))
+
+    def close_follow_ups(self, app_id):
         items = self.tasks()
         open_ones = [t for t in items.values() if t.get("app") == app_id and t.get("kind") == "follow-up" and not t.get("done")]
         for t in open_ones:
@@ -275,7 +305,7 @@ class Store:
     def files(self, app_id):
         d, out = self.app_dir(app_id), []
         for f in sorted(d.iterdir()) if d.exists() else []:
-            if f.is_file() and f.name not in ("application.json", "letter.md") and not f.name.endswith((".tmp", ".part")) and not f.name.startswith("."):
+            if f.is_file() and f.name not in INSIDE and not f.name.endswith((".tmp", ".part")) and not f.name.startswith("."):
                 st = f.stat()
                 out.append({"name": f.name, "size": st.st_size, "time": int(st.st_mtime), "path": str(f)})
         return out
@@ -299,7 +329,7 @@ class Store:
 
     def _save_file(self, folder, name, data):
         name = safe_name(name)
-        if name in ("application.json", "letter.md"):
+        if name in INSIDE:
             raise StoreError("Choose another file name.")
         if len(data) > 25 * 1024 * 1024:
             raise StoreError("The file is larger than 25 MB.")
@@ -310,7 +340,7 @@ class Store:
     def trash_file(self, folder, name):
         with self.lock:
             src = Path(folder) / Path(name).name
-            if not src.is_file() or src.name in ("application.json", "letter.md"):
+            if not src.is_file() or src.name in INSIDE:
                 raise StoreError("That file no longer exists.")
             dst = self.path("trash", "files", "%s--%s" % (time.strftime("%Y%m%d-%H%M%S"), src.name))
             dst.parent.mkdir(parents=True, exist_ok=True)
@@ -428,7 +458,7 @@ class Store:
             text = self.match_text(match_id)
             a = self.create_app({"company": m.get("company"), "role": m.get("title"), "location": m.get("location"), "url": m.get("url"), "region": m.get("region"),
                                  "kind": m.get("kind"), "tag": m.get("tag"), "deadline": m.get("deadline") or (m.get("fit") or {}).get("facts", {}).get("Deadline") or "",
-                                 "opens": m.get("opens") or "", "source": m.get("source"), "fit": m.get("fit"), "letter": {"title": "Cover letter"}}, log="Saved from new matches")
+                                 "opens": m.get("opens") or "", "posted": m.get("posted") if is_date(m.get("posted")) else "", "source": m.get("source"), "fit": m.get("fit"), "letter": {"title": "Cover letter"}}, log="Saved from new matches")
             self.update_matches({match_id: {"state": "saved", "app": a["id"]}})
             if text:
                 self.save_posting(a["id"], text, m.get("url") or "", m.get("title") or "")
@@ -470,7 +500,7 @@ class Store:
     def requests(self):
         return self.read(os.path.join("claude", "requests.json"), [])
 
-    def add_request(self, kind, app_id="", text="", by="", match=""):
+    def add_request(self, kind, app_id="", text="", by="", match="", person=""):
         """by is "model" when the connected model does it at once; otherwise it waits for you or for an assistant in this folder."""
         if kind not in REQUEST_KINDS:
             raise StoreError("Unknown kind of request.")
@@ -481,14 +511,16 @@ class Store:
                 self.app(app_id)
             if match and match not in self.matches():
                 raise StoreError("That posting is no longer in the list.")
-            r = next((r for r in items if r["status"] == "open" and r["app"] == app_id and r["kind"] == kind and (r.get("match") or "") == match and kind != "other"), None)
+            if kind == "message" and person not in self.read("people.json", {}):
+                raise StoreError("Choose the person first, on the page People.")
+            r = next((r for r in items if r["status"] == "open" and r["app"] == app_id and r["kind"] == kind and (r.get("match") or "") == match and (r.get("person") or "") == person and kind != "other"), None)
             if r:
                 r["text"] = text or r["text"]
                 r.pop("problem", None)
             else:
-                r = {"id": "r-%s" % digest(now() + kind + app_id + match + text), "app": app_id, "kind": kind, "text": text, "created": now(), "status": "open", "answer": "", "done": ""}
+                r = {"id": "r-%s" % digest(now() + kind + app_id + match + person + text), "app": app_id, "kind": kind, "text": text, "created": now(), "status": "open", "answer": "", "done": ""}
                 items.insert(0, r)
-            r.update({"by": by} if by else {}, **({"match": match} if match else {}))
+            r.update({"by": by} if by else {}, **{k: v for k, v in (("match", match), ("person", person)) if v})
             write_json(self.path("claude", "requests.json"), items[:200])
             return r
 
@@ -743,10 +775,20 @@ def clean_profile(p):
         v = (p.get("available") or {}).get(k)
         if v and not is_date(v):
             raise StoreError("Write the date as YYYY-MM-DD.")
-    if "skills" in p:
-        p["skills"] = _list(p["skills"])
+    for k in ("skills", "skip_skills"):
+        if k in p:
+            p[k] = _list(p[k])
     if "languages" in p:
         p["languages"] = _list(p["languages"], most=20)
+    if "inboxes" in p:
+        known, p["inboxes"] = p["inboxes"], []
+        for x in known or []:
+            address = _text((x or {}).get("address") if isinstance(x, dict) else x, 200).lower()
+            if not re.match(r"^[^\s@<>\"']+@[^\s@<>\"']+\.[a-z]{2,}$", address):
+                raise StoreError("Write the address of the inbox, such as name@example.com.")
+            if address not in [i["address"] for i in p["inboxes"]]:
+                how = x.get("how") if isinstance(x, dict) else ""
+                p["inboxes"].append({"address": address, "how": how if how in ("hand", "forward", "assistant") else "hand"})
     if "extra" in p:
         p["extra"] = [{"label": _text(x.get("label"), 80), "value": str(x.get("value") or "").strip()[:2000]} for x in p["extra"] or [] if isinstance(x, dict) and _text(x.get("label"))][:60]
     g = studies.get("graduation")
@@ -761,6 +803,8 @@ def clean_profile(p):
             studies[k] = _number(studies[k], 1, 12, "the year of study")
     if "goal_per_week" in p:
         p["goal_per_week"] = _number(p["goal_per_week"], 0, 99, "the weekly goal") or 0
+    if "session_minutes" in p:
+        p["session_minutes"] = _number(p["session_minutes"], 1, 180, "the length of a session") or 15
     for k, low, high in (("new_per_day", 1, 200), ("startups_per_day", 0, 200), ("min_score", 0, 99)):
         if k in search:
             search[k] = _number(search[k], low, high, "this setting")

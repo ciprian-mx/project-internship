@@ -1,6 +1,6 @@
 # Internship CRM
 
-A small app that finds internships, checks whether you can really apply, and prepares the whole application: the letter as a PDF, the right CV and an answer to every question of the form. You read it, change what you like and send it.
+A small app that finds internships, checks whether you can really apply, and prepares the whole application: the letter as a PDF, the right CV and an answer to every question of the form. You read it, change what you like and send it. Then it helps you get ready for the test and the interview.
 
 It is made for students in any field, from software to architecture to law. It runs on your own computer. There is no account and no server, and nothing to install besides Python. Your data stays in one folder that Git never publishes.
 
@@ -21,7 +21,9 @@ To look around first, run `python -m app --demo`. It opens the app with made-up 
 
 ## What it does
 
-**Finds internships.** A search reads public lists on GitHub, the monthly "Who is hiring?" thread on Hacker News, job portals that allow it, and the careers pages of more than 500 companies. The first one takes about five minutes, and postings show up while it runs. After that it runs by itself once a day while the app is open. The lists are strongest in tech. For other fields, follow the companies you like and use "Other job sites", which opens LinkedIn, Indeed, EURES and the sites of your countries with your words filled in.
+### Finds internships that you can get
+
+**Searches.** It reads public lists on GitHub, the monthly "Who is hiring?" thread on Hacker News, job portals that allow it, and the careers pages of more than 500 companies. The first search takes about five minutes, and postings show up while it runs. After that it runs by itself once a day while the app is open. The lists are strongest in tech. For other fields, follow the companies you like and use "Other job sites", which opens LinkedIn, Indeed, EURES and the sites of your countries with your words filled in.
 
 **Reads each posting for you.** It opens the best ones and compares them with your studies, graduation date, free months, languages and right to work. "PhD students only", "6 months" or "no visa sponsorship" then cost you no time. You always see the reason and the sentence it comes from, and you can overrule it.
 
@@ -29,7 +31,9 @@ To look around first, run `python -m app --demo`. It opens the app with made-up 
 
 ![The Find page: postings sorted by fit, with the parts of the score](docs/images/find.png)
 
-**Prepares the application when you save a posting.** With an [assistant](#connect-an-assistant) connected, it does this by itself, one application after the other:
+### Prepares the whole application
+
+With an [assistant](#connect-an-assistant) connected, it prepares every posting that you save, one after the other:
 
 1. It reads the posting and the questions of the form.
 2. It answers what your profile already says, such as when you can start.
@@ -41,9 +45,33 @@ The page of the application then says "Ready to send", or lists what only you ca
 
 ![One application, ready to send: the letter as a PDF, the CV and the answers](docs/images/application.png)
 
+### Helps you send it
+
+**A sending session.** Set a timer, 15 minutes unless you change it in the settings, and go through everything that is ready, the best fit first. You read the letter once more, open the form, send it, mark it as sent, and the next one is there. The app also shows what needs only a little to be ready, and old postings that you can let go.
+
+![A sending session: one application at a time, the timer, and what comes next](docs/images/session.png)
+
 **Fills in the form.** A bookmark puts your details and answers into the open form and attaches the PDF files. It leaves consent boxes and personal questions, such as gender, to you. For forms where that does not work there is a sheet to copy from, which can stay on top of other windows (Chrome and Edge).
 
-It never sends an application and never signs you in anywhere. You read everything and press Submit yourself.
+It never sends an application or a message, and never signs you in anywhere. You read everything and press Submit yourself.
+
+### Stays with you after that
+
+**Emails from companies.** Paste an email or drop its file, whichever inbox it came to. The app finds the application, says whether it is a confirmation, an invitation or a rejection, and shows the sentence that says so. When you save, the stage, the dates and the history change. If companies also write to a second address, such as the one from your university, the app reminds you to look there. It never asks for the password of a mailbox.
+
+**Practice for tests and interviews.** An invitation gets a plan up to its date, and questions that come from the posting, your CV and your field. Answer out loud against the clock, record yourself, and note how it went. An assistant can add questions for this one team and say what would make your answers better.
+
+![Practice: a plan up to the day of the test, and questions to answer out loud](docs/images/practice.png)
+
+**People, not only forms.** Note whom you could write to: a recruiter, somebody in the team, a graduate of your university. The app opens the right searches, starts the message for you, and tells you when to write once more. It reads no profiles and sends nothing.
+
+### Shows you how to get better
+
+**What works for you.** Which applications got further? The app compares them by how soon you applied, CV, kind of work, place and more. It says how sure it is, because with few applications most differences are chance.
+
+**Skill gaps.** It counts what the postings that suit you ask for and your CV does not show, and suggests one small project that covers several of these skills.
+
+![What works for you: applications that got further, compared by how soon they were sent](docs/images/improve.png)
 
 ## Choose what it looks for
 
@@ -58,10 +86,11 @@ You can set:
 - internships, working student jobs, a thesis with a company, co-ops, placement years, apprenticeships and first jobs
 - the time of the year, the year, paid only, companies and words to leave out
 - which lists the search reads, and companies that you follow: paste the link to a careers page, and every search reads all of its postings
+- how many applications you want to send each week, and how long a sending session takes
 
 ## Connect an assistant
 
-The app works without any AI. With an assistant it writes letters, adapts your CV, answers the questions of a form and gives a second opinion on a posting. Choose one of these under Settings, Assistant:
+The app works without any AI. With an assistant it writes letters and messages, adapts your CV, answers the questions of a form, gives a second opinion on a posting and helps you practise. Choose one of these under Settings, Assistant:
 
 | What you have | How it works |
 | --- | --- |
@@ -83,10 +112,10 @@ Some sites refuse programs. Workday, which many large employers use, often does 
 
 ## Your data
 
-Everything personal is in the folder `private/`: your profile, letters, CVs, applications and the internships it found. These things keep it out of a public repository:
+Everything personal is in the folder `private/`: your profile, letters, CVs, applications, people, answers and the internships it found. These things keep it out of a public repository:
 
 - `.gitignore` ignores everything except the named parts of this project, and on top of that every document, spreadsheet, mail, key and database file.
-- A check before each commit compares the files with your own details: name, email, phone, links, model keys and passages from your letters. The app switches it on at its first start.
+- A check before each commit compares the files with your own details: name, email addresses, phone, links, people you wrote to, model keys and passages from your letters. The app switches it on at its first start.
 - `python -m app guard` shows what Git would publish right now.
 
 Your email address is also part of every commit you make. Turn on "Keep my email addresses private" in GitHub under Settings, Emails, and use the address that GitHub shows there.
@@ -101,6 +130,10 @@ python -m app search          look for new internships now
 python -m app status          what is due and what is new
 python -m app matches         new postings, the best fit first
 python -m app show ID         everything about one application, and what is left to do
+python -m app practice ID     the plan and the questions for an assessment or an interview
+python -m app mail FILE       what an email from a company says (--save notes it)
+python -m app results         what works for you
+python -m app skills          what good postings ask for and you do not show yet
 python -m app routine         search, let the connected model work, save a backup: for a daily task
 python -m app --help          all commands
 ```
@@ -111,6 +144,8 @@ python -m app --help          all commands
 - **Add a job site** that students in your country or field use to `config/sites.json`.
 - **Fix a wrong decision.** The rules that read postings are in `app/fit.py`. Add the sentence that it misread to `tests/test_fit.py` first, then change the rule.
 - **Teach it a field or a skill.** Fields of work are in `app/fields.py`, skills in `app/score.py`, each with a test next to it in `tests/`.
+- **Add a question or a project.** Interview questions for your field are in `templates/questions.json`, projects that close skill gaps in `templates/projects.json`. No code needed.
+- **Fix an email that it misread.** Add the sentence, with an invented company, to `tests/test_mail.py`, then change the rules in `app/mail.py`.
 - Run `python -m unittest` before you open a pull request. The app uses only Python's standard library and plain JavaScript, so there is nothing to build.
 
 The code is under the [Apache License 2.0](LICENSE). The fonts Archivo and STIX Two are under the SIL Open Font License, which is next to them in `app/web/fonts`.

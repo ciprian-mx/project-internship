@@ -20,6 +20,15 @@
     python -m app match ID --save     turn a posting into an application (or --dismiss)
     python -m app read ID FILE        check a posting from its text, for sites that the app cannot read
     python -m app answer REQUEST "What was done"  (--result FILE for a longer text to read)
+    python -m app skills              what good postings ask for and you do not show yet, with a project
+    python -m app practice [ID] [FILE]  the plan and the questions for an assessment or an interview; FILE adds questions (--feedback: says something about your answers)
+    python -m app mail FILE           what an email says and which application it is about (- reads what you pipe in)
+    python -m app mail FILE --save [kind=.. app=ID date=.. due=.. test=.. company=.. role=..]   note it, with your corrections
+    python -m app inbox [ADDRESS] [how=hand|forward|assistant] [--looked]   the inboxes that companies write to, and who reads them
+    python -m app people              whom you wrote to or could write to
+    python -m app person "Name" company=.. [app=ID role=.. how=recruiter link=.. email=.. notes=..]   add somebody (or change: person ID state=answered)
+    python -m app message ID FILE     save the draft of a message to a person
+    python -m app results             what works for you: which applications got further, compared
     python -m app sources             where the search looks, and what went wrong there
     python -m app follow LINK         add a company's careers page to every search (--name "Company")
     python -m app unfollow NAME       take it out again
@@ -29,7 +38,7 @@
     python -m app routine             search, pick and prepare, do the requests, save a backup, say what is new: for a daily task
     python -m app guard               check that nothing personal would be published
 
-Add --json to status, requests, list, show and matches for output that is easy to parse.
+Add --json to status, requests, list, show, matches and results for output that is easy to parse.
 """
 import argparse
 import datetime as dt
@@ -37,7 +46,7 @@ import json
 import sys
 from pathlib import Path
 
-from . import documents, forms, guard, prepare, score
+from . import documents, forms, guard, people, prepare, score
 from .store import REQUEST_KINDS, STATUS_NAMES, Store, StoreError
 from .util import today, use_clock_of
 
@@ -53,22 +62,24 @@ def fields(pairs):
 
 
 def overview(store):
+    from . import mail, practice
     apps = [store.app(i) for i in store.app_ids()]
     soon = (dt.date.today() + dt.timedelta(days=7)).isoformat()
     state = store.state()
     due = [{"what": "apply" if a["status"] == "wish" else a["status"], "id": a["id"], "title": "%s, %s" % (a["company"], a.get("role") or ""), "due": min(x for x in (a.get("due"), a.get("deadline")) if x),
             "next": a.get("next") or ""} for a in apps if a["status"] in ("wish", "oa", "interview", "offer") and (a.get("due") or a.get("deadline"))]
+    due += [{"what": "write", "id": i, "title": "%s, %s" % (p["name"], p.get("company") or ""), "due": p["next"]} for i, p in people.load(store).items() if p.get("next") and p.get("state") != "done"]
+    steps = [(a, [s["do"] for s in (practice.brief(store, a, store.profile()) or {}).get("today", [])]) for a in apps]
+    due += [{"what": "practise", "id": a["id"], "title": "%s: %s" % (a["company"], ". ".join(do)), "due": today()} for a, do in steps if do]
     due += [{"what": "task", "id": i, "title": t["title"], "due": t["due"], "app": t.get("app") or ""} for i, t in store.tasks().items() if not t["done"] and t.get("due")]
     counts = {}
     for a in apps:
         counts[a["status"]] = counts.get(a["status"], 0) + 1
     matches = store.matches()
     new = {k: m for k, m in matches.items() if m["state"] == "new"}
-    profile = store.profile()
-    ready = [a["id"] for a in apps if a["status"] == "wish" and (a.get("fit") or {}).get("verdict") != "closed" and not prepare.left(store, a, profile)]
-    return {"today": today(), "due_within_7_days": sorted((x for x in due if x["due"] <= soon), key=lambda x: x["due"]), "applications": counts, "ready_to_send": ready, "not_begun": prepare.unprepared(store),
+    return {"today": today(), "due_within_7_days": sorted((x for x in due if x["due"] <= soon), key=lambda x: x["due"]), "applications": counts, "ready_to_send": prepare.order(store)["ready"], "not_begun": prepare.unprepared(store),
             "new_matches": len(new), "you_can_apply": sum((m.get("fit") or {}).get("verdict") == "open" for m in new.values()),
-            "open_requests": sum(r["status"] == "open" for r in store.requests()), "last_search": state.get("last_search") or "", "last_mail": state.get("mail") or "",
+            "look_into": mail.to_look(store, store.profile(), apps), "open_requests": sum(r["status"] == "open" for r in store.requests()), "last_search": state.get("last_search") or "", "last_mail": state.get("mail") or "",
             "last_search_summary": (state.get("searches") or [None])[0]}
 
 
@@ -147,12 +158,25 @@ def print_full(x):
         print("\n--- %s ---\n%s" % (title, body.strip() or "none yet"))
 
 
+def about(store, r):
+    """What a request is about besides its application: a person, your answers, or the skills that postings ask for."""
+    from . import people, practice, skills
+    if r.get("person"):
+        p = people.load(store).get(r["person"])
+        return people.as_text(dict(p, id=r["person"])) if p else ""
+    if r["kind"] in ("interview", "feedback"):
+        return practice.for_model(store, store.app(r["app"]) if r["app"] else None, r["kind"])
+    return skills.for_model(skills.report(store)) if r["kind"] == "project" else ""
+
+
 def print_status(x):
     print("Applications: %s" % (", ".join("%s %d" % (STATUS_NAMES[k].lower(), n) for k, n in x["applications"].items()) or "none yet"))
     print("New matches: %d, of which %d are clearly open to you" % (x["new_matches"], x["you_can_apply"]))
     print("Ready to send: %s" % (", ".join(x["ready_to_send"]) or "none"))
     print("Not begun: %d   Open requests: %d" % (len(x["not_begun"]), x["open_requests"]))
     print("Last search: %s   Last look at the mail: %s" % (x["last_search"] or "never", x["last_mail"] or "never"))
+    if x["look_into"]:
+        print("Look into: %s, for emails from companies" % ", ".join(x["look_into"]))
     print("Due within 7 days:")
     for d in x["due_within_7_days"]:
         print("  %s  %-9s  %s  [%s]%s" % (d["due"], d["what"], d["title"], d["id"], "  " + d["next"] if d.get("next") else ""))
@@ -231,7 +255,7 @@ def main(argv=None):
     c.add_argument("--check-only", action="store_true", help="only read postings that are already in the list")
     c = sub.add_parser("discover")
     c.add_argument("--minutes", type=float, default=10)
-    for name in ("status", "requests", "sources"):
+    for name in ("status", "requests", "sources", "results", "people", "skills"):
         sub.add_parser(name).add_argument("--json", action="store_true")
     c = sub.add_parser("follow")
     c.add_argument("link")
@@ -285,6 +309,27 @@ def main(argv=None):
     c.add_argument("--result", default="", help="a file with a longer text to read in the app")
     c = sub.add_parser("state")
     c.add_argument("fields", nargs="+")
+    c = sub.add_parser("person")
+    c.add_argument("who")
+    c.add_argument("fields", nargs="*")
+    c.add_argument("--json", action="store_true")
+    c = sub.add_parser("practice")
+    c.add_argument("id", nargs="?", default="")
+    c.add_argument("rest", nargs="*", help="a file with questions (Q: and A: lines), or kind=, due=, done= or open= with the name of a step")
+    c.add_argument("--feedback", action="store_true", help="the file says something about the answers that are there (Q1: and A1: lines)")
+    c.add_argument("--json", action="store_true")
+    c = sub.add_parser("mail")
+    c.add_argument("file")
+    c.add_argument("fields", nargs="*")
+    c.add_argument("--save", action="store_true")
+    c.add_argument("--json", action="store_true")
+    c = sub.add_parser("inbox")
+    c.add_argument("address", nargs="?", default="")
+    c.add_argument("fields", nargs="*")
+    c.add_argument("--looked", action="store_true", help="you read this inbox today")
+    c = sub.add_parser("message")
+    c.add_argument("id")
+    c.add_argument("file")
     sub.add_parser("guard").add_argument("--staged", action="store_true")
     o = ap.parse_args(argv)
     store = Store()
@@ -353,14 +398,88 @@ def main(argv=None):
     elif o.command == "status":
         x = overview(store)
         print(json.dumps(x, ensure_ascii=False, indent=1)) if o.json else print_status(x)
+    elif o.command == "practice":
+        from . import assistant, practice
+        if o.id and o.id not in store.app_ids() and (o.id == "-" or Path(o.id).is_file()):  # without an application
+            o.id, o.rest = "", [o.id] + o.rest
+        for x in o.rest:
+            k, _, v = x.partition("=")
+            if k in ("kind", "due"):
+                practice.begin(store, o.id, **{k: v})
+            elif k in ("done", "open"):
+                practice.step(store, o.id, v, k == "done")
+            elif o.feedback:
+                print("Feedback on %d of your answers." % practice.take_feedback(store, store.app(o.id) if o.id else None, Path(x).read_text(encoding="utf-8-sig") if x != "-" else sys.stdin.read()))
+            else:
+                print(practice.new_ones(practice.add(store, o.id, assistant.pairs(Path(x).read_text(encoding="utf-8-sig") if x != "-" else sys.stdin.read()), "model")))
+        a = store.app(o.id) if o.id else None
+        v = practice.view(store, a=a) if a else practice.view(store)
+        if not a and not o.json:
+            now = [(b["company"], practice.brief(store, b, store.profile()), i) for i in store.app_ids() for b in [store.app(i)] if b["status"] in (practice.TESTS, practice.TALKS)]
+            print("\n".join("%s: %s, %d of %d steps done  [%s]" % (c, p["name"], p["done"], p["all"], i) for c, p, i in now if p) or "No assessment or interview at the moment.")
+            print()
+        print(json.dumps(v, ensure_ascii=False, indent=1) if o.json else practice.as_text(v, a))
+    elif o.command == "skills":
+        from . import skills
+        r = skills.report(store)
+        print(json.dumps(r, ensure_ascii=False, indent=1) if o.json else skills.as_text(r))
+    elif o.command == "mail":
+        from . import mail
+        x = mail.look(store, sys.stdin.buffer.read() if o.file == "-" else Path(o.file).read_bytes(), "" if o.file == "-" else o.file)
+        x.update(fields(o.fields))
+        if o.save:
+            print(mail.save(store, x)["said"])
+        else:
+            print(json.dumps(x, ensure_ascii=False, indent=1) if o.json else mail.as_text(store, x) + "\nNothing is saved yet. Add --save, and what you want to correct, such as kind=interview or app=ID.")
+    elif o.command == "inbox":
+        from . import mail
+        if o.address:
+            known, new = [dict(i) for i in store.profile().get("inboxes") or []], fields(o.fields)
+            hit = next((i for i in known if i["address"] == o.address.lower()), None)
+            if not hit and o.address.lower() not in mail.addresses(store.profile()):
+                hit = {"address": o.address}
+                known.append(hit)
+            if hit:
+                hit.update({k: v for k, v in new.items() if k == "how"})
+                store.save_profile({"inboxes": known})
+            if o.looked:
+                mail.looked(store, o.address)
+        x = mail.inboxes(store)
+        print("%s: your main address" % (x["main"] or "No address in the profile"))
+        for i in x["inboxes"]:
+            print("%s: %s%s" % (i["address"], {"hand": "the person looks into it", "forward": "forwarded to another inbox", "assistant": "an assistant reads it"}[i["how"]], ", last on %s" % i["seen"] if i["seen"] else ""))
+        for i in x["found"]:
+            print("%s: on %s, but not one of the inboxes yet" % (i["address"], ", ".join(i["on"])))
+    elif o.command == "people":
+        known = people.load(store)
+        print(json.dumps(known, ensure_ascii=False, indent=1) if o.json else "\n".join("%-8s %-10s  %s, %s  [%s]" % (p["state"], p.get("next") or "", p["name"], p.get("company") or "", k) for k, p in known.items()) or "Nobody yet.")
+    elif o.command == "person":
+        at, new = people.find(store, o.who), fields(o.fields)
+        if new or not at:
+            if not at and not new:
+                raise StoreError("There is nobody called %s. To add somebody: python -m app person \"Name\" company=..." % o.who)
+            p = people.save(store, new if at else dict(new, name=o.who), at)
+            print("Saved %s." % p["name"])
+        p = people.one(store, at or p["id"])
+        print(json.dumps(p, ensure_ascii=False, indent=1) if o.json else people.as_text(p))
+    elif o.command == "message":
+        at, text = people.find(store, o.id), Path(o.file).read_text(encoding="utf-8-sig") if o.file != "-" else sys.stdin.read()
+        p = people.take(store, at or o.id, text)
+        print("Draft saved for %s: %d characters, %d gaps to fill." % (p["name"], len(p["message"]), len(documents.gaps(p["message"]))))
+    elif o.command == "results":
+        from . import results
+        x = results.report(store)
+        print(json.dumps(x, ensure_ascii=False, indent=1) if o.json else results.as_text(x))
     elif o.command == "requests":
         items = [r for r in store.requests() if r["status"] == "open"]
         if o.json:
-            print(json.dumps([dict(r, details=full(store, r["app"]) if r["app"] else None) for r in items], ensure_ascii=False, indent=1))
+            print(json.dumps([dict(r, details=full(store, r["app"]) if r["app"] else None, about=about(store, r)) for r in items], ensure_ascii=False, indent=1))
         for r in items if not o.json else []:
             print("\n===== %s  %s  %s\n%s" % (r["id"], r["kind"], r["app"] or "no application", r["text"]))
             if r["app"]:
                 print_full(full(store, r["app"]))
+            if about(store, r):
+                print("\n" + about(store, r))
         if not items and not o.json:
             print("No open requests.")
     elif o.command == "list":

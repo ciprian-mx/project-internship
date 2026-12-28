@@ -50,5 +50,6 @@
  },
  "assistant": {"provider": "", "model": "", "base": ""},
  "auto": {"saved": true, "daily": 0, "cv": false},
- "goal_per_week": 5
+ "goal_per_week": 5,
+ "session_minutes": 15
 }

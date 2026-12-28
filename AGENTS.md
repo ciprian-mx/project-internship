@@ -13,6 +13,8 @@ python -m app list [STAGE]      all applications with their IDs
 python -m app show ID           one application in full, with what is left to do (add --json to parse it)
 python -m app prepare ID        read the posting and the form, fill in what the profile knows, choose the CV
 python -m app matches           new postings, the best fit first
+python -m app practice ID       the plan and the questions for an assessment or an interview
+python -m app people            whom the person wrote to or could write to
 python -m app --help            every command
 ```
 
@@ -63,7 +65,13 @@ Languages: Python, SQL
 
 **check: a posting.** Read it in full, compare it with the profile, and quote the sentence that decides. Update `deadline`, `due` and `notes`.
 
-**interview.** Eight questions that this team is likely to ask, each with the point in the CV that answers it best, and three questions to ask the team. Save it with `--result FILE`.
+**interview: get ready for an assessment or an interview.** `python -m app practice ID` prints the plan and the questions that are there already. Add eight that this team is likely to ask, going by the posting and the CV, and three to ask the team. Write one `Q:` line and one `A:` line for each: after `A:` the point in the CV that answers it best and what to add from memory, not a finished answer. Questions for the team begin with `Q: Ask them:`. Then run `python -m app practice ID FILE`. If the app has the wrong kind of test or no date: `python -m app practice ID kind=coding due=2027-01-10`.
+
+**feedback: on answers for an interview.** `python -m app requests` prints what the person wrote, with numbers. For each answer say what works, the one change that helps most, and a better first sentence that uses only what they said or what the CV says, all in at most 80 words. Write `Q1:` and `A1:` lines and run `python -m app practice ID FILE --feedback`, without the ID for answers that belong to no application.
+
+**message: to a person.** `python -m app requests` prints who it is and how the person knows them. Write at most 110 words, or 200 characters for a LinkedIn note: who they are, why they write to exactly this person, and one question that takes a minute to answer. No flattery, no request for a job. What only they can know is a gap. Save it with `python -m app message PERSON FILE`. The person sends it themselves. Add somebody only when the person asks for it, and only from what companies, conferences and people publish about their work: `python -m app person "Name" company=Acme app=ID how=manager link=LINK`.
+
+**project: close skill gaps.** `python -m app skills` lists what good postings ask for and the person does not show. Think of one small project that covers several of these: its title, one sentence on what it is and who uses it, four steps that each end with something to check, the skills it covers, and a line for the CV with gaps in place of results. It takes at most eight days beside university and costs nothing. Save it with `--result FILE`.
 
 **read: what the app could not.** `python -m app matches --unread` lists new postings that nobody has read yet. The app reads most of them by itself while it is open. Some sites, Workday above all, often refuse programs. When the person asks for it and you have a browser on their computer: open these postings one after the other, a few seconds apart, the best fit first. Write the main points into a file, close to the words of the posting: level, graduation, dates, length, languages, visa, skills under "Requirements:" and "Nice to have:", pay, and "Application deadline: 31 January 2027" if there is one. Then run `python -m app read ID FILE`, which gives the verdict and the score. Set aside the ones that are offline: `python -m app match ID --dismiss`. If a site asks for proof of being human, leave it.
 
@@ -73,7 +81,9 @@ Languages: Python, SQL
 
 `python -m app routine --minutes 2` searches, picks as many new postings to prepare as the person has set (`auto.daily` in the profile), lets a connected model do the requests, saves a backup and prints what is new and what is due. Do the requests that are open after that yourself. Without `--minutes` it stops after 15 minutes. A search with a time limit goes on next time where it stopped.
 
-If the person also asked you to look at their mail: only read. Update what you find (`update ID status=oa due=2027-01-10 next="Online test" --log "Invitation came"`), then note the day with `python -m app state mail=YYYY-MM-DD`.
+If the person also asked you to look at their mail: only read. `python -m app inbox` prints the addresses that companies write to and who reads each one. Look for emails to all of them, because some may be forwarded to the inbox that you can read. For each email that is news, put its text into a file with its `From:`, `To:`, `Date:` and `Subject:` lines on top and run `python -m app mail FILE`. The app says what it understood: which application, what it is, until when. When that is right, add `--save`, otherwise correct it as well: `--save kind=test app=ID due=2027-01-10`. The app then changes the stage, the dates and the history and makes the plan for a test or an interview. Do not leave the text of emails anywhere else. At the end note the day with `python -m app state mail=YYYY-MM-DD`, and for another inbox that you read with `python -m app inbox ADDRESS --looked`.
+
+If `python -m app status` says "Look into", nobody reads that inbox for them. Remind them.
 
 ## Files
 
@@ -83,6 +93,8 @@ private/answers.json                     answers for every form; {company}, {rol
 private/applications/ID/                 application.json, letter.md, own_cv.md, posting.txt, files to upload
 private/cvs/                             CV versions as PDF; sources in private/cvs/source/
 private/matches.json                     what the search found, with verdict, reasons and the skills each posting names
+private/applications/ID/practice.json    plan, answers and links for an assessment or an interview; private/practice.json for all
+private/people.json                      people, drafts and what was sent
 private/tasks.json, private/ideas.json   to-do list and tips
 private/claude/requests.json             requests, whoever does them
 private/keys.json                        keys of connected models: not for you
@@ -90,7 +102,7 @@ private/keys.json                        keys of connected models: not for you
 
 Use the commands to change data. They check values, keep the history and write safely while the app is open. If you must edit a JSON file by hand, read it again right before you write. Dates are `YYYY-MM-DD`. Stages are wish, applied, oa, interview, offer, hold, rejected, withdrawn.
 
-Useful extras: `python -m app task "Title" due=2027-01-08 app=ID kind=oa`, `python -m app match ID --save`, `python -m app follow LINK`, `python -m app sources`.
+Useful extras: `python -m app task "Title" due=2027-01-08 app=ID kind=oa`, `python -m app match ID --save`, `python -m app follow LINK`, `python -m app sources`, `python -m app results` (which applications got further, compared).
 
 ## Code
 
@@ -106,6 +118,10 @@ Python standard library only, 3.8 or newer, no build step.
 | `app/resume.py`, `app/pdf.py` | read a CV |
 | `app/forms.py` | reads what an application form asks, and answers what the profile knows |
 | `app/prepare.py` | does everything for an application that needs no model, and knows what is left |
+| `app/mail.py` | says what an email means and which application it belongs to |
+| `app/practice.py` | plans and questions for assessments and interviews; the questions are in `templates/questions.json` |
+| `app/people.py` | people, messages and reminders |
+| `app/results.py`, `app/skills.py` | compare what got further; count the skills that good postings ask for |
 | `app/assistant.py`, `app/models.py` | write the question for a model, check and save its answer, and connect models |
 | `app/documents.py` | letters and CVs as PDF, file names, the copy sheet, the calendar |
 | `app/store.py` | reads and writes the data |

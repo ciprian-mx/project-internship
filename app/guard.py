@@ -13,7 +13,7 @@ import subprocess
 import unicodedata
 from pathlib import Path
 
-from . import models, paths
+from . import models, paths, people, practice
 from .store import Store, StoreError
 from .util import fold, read_text
 
@@ -29,7 +29,7 @@ NAME, FULL_NAME, PASSAGE = "your last name", "your full name", "a passage from y
 COMPANIES = "config/companies.json"  # hundreds of company names; some are also people's names
 PHONE = re.compile(r"(?<!\w)\+\d{1,3}[ .-]?\(?\d{2,4}\)?(?:[ .-]?\d{2,4}){2,3}(?!\d)")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+\.)+[A-Za-z]{2,}")
-FINE_EMAIL = re.compile(r"@(example\.(com|org|net)|users\.noreply\.github\.com|(.+\.)?test)$", re.I)
+FINE_EMAIL = re.compile(r"@((.+\.)?example\.(com|org|net)|users\.noreply\.github\.com|(.+\.)?(test|example))$", re.I)
 
 
 def git(*args):
@@ -39,7 +39,7 @@ def git(*args):
     return r.stdout
 
 
-def personal(profile, texts=(), keys=()):
+def personal(profile, texts=(), keys=(), known=()):
     """{what it is: [values]} that must never appear in a public file, taken from your own data."""
     p, out = profile.get("person") or {}, {}
 
@@ -51,6 +51,7 @@ def personal(profile, texts=(), keys=()):
     handle = re.search(r"linkedin\.com/in/([^/?#]+)", p.get("linkedin") or "")
     site = re.sub(r"^https?://(www\.)?", "", fold(p.get("website") or "")).rstrip("/")
     add("your email address", fold(p.get("email") or ""))
+    add("the address of another inbox of yours", *[fold(x.get("address") or "") for x in profile.get("inboxes") or []])
     add("your phone number", digits[-9:] if len(digits) >= 8 else "")
     add(NAME, p["last_name"] if len(p.get("last_name") or "") >= 4 else "")
     first, last = [re.sub(r"[\W_]+", r"[\\W_]*", fold(p.get(k) or "").strip()) for k in ("first_name", "last_name")]
@@ -60,6 +61,7 @@ def personal(profile, texts=(), keys=()):
     add("a detail from your profile", *[_flat(x.get("value") or "") for x in profile.get("extra") or [] if len(re.sub(r"\D", "", x.get("value") or "")) >= 5])  # an address, a student number
     add(PASSAGE, *{x for t in texts for x in map(_flat, re.split(r"\n\s*\n", t)) if len(x) >= 80 and "[" not in x and "{" not in x})
     add("the key of your model", *[k for k in keys if len(k) >= 12])
+    add("somebody you know", *[_flat(p["name"]) for p in known if len(p["name"].split()) > 1], *[fold(p["email"]) for p in known if p.get("email")])
     return out
 
 
@@ -76,7 +78,10 @@ def _all_of(store):
     """The same from everything in private/."""
     try:
         texts = [store.letter(a)["text"] for a in store.app_ids()] + [x.get("a") or "" for x in store.answers()]
-        mine = personal(store.profile(), texts, [models.key_of(store, x) for x in models.PROVIDERS])
+        known = people.load(store).values()
+        texts += [x for p in known for x in [p.get("message") or "", p.get("notes") or ""] + [y.get("text") or "" for y in p.get("log") or []]]
+        texts += practice.texts(store)
+        mine = personal(store.profile(), texts, [models.key_of(store, x) for x in models.PROVIDERS], known)
     except StoreError as e:
         raise RuntimeError(e)
     home = _flat(str(Path.home()).replace("\\", "/"))

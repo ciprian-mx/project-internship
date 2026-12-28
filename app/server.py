@@ -19,7 +19,7 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import __version__, assistant, boards, discover, documents, fields, forms, models, paths, places, postings, prepare, resume, score, search, sources
+from . import __version__, assistant, boards, discover, documents, fields, forms, mail, models, paths, people, places, postings, practice, prepare, results, resume, score, search, skills, sources
 from .prepare import why_unread
 from .store import OWN_FILE, OWN_TEXT, REQUEST_KINDS, STATUS_NAMES, STATUSES, Conflict, Store, StoreError
 from .util import now, read_bytes, read_text, today, utc_offset, write_text
@@ -33,7 +33,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
 SHOW = {".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8",
         ".tex": "text/plain; charset=utf-8"}
 PAGE_POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; "
-               "frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
+               "frame-src 'self'; media-src blob:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
 
 
 class SearchJob:
@@ -80,6 +80,7 @@ class App:
         self.sites = json.loads(read_text(paths.CONFIG / "sites.json", "{}")).get("sites") or []
         self.cache = ("", None)
         self.stop = None  # ends the server, set by serve()
+        self.saved = []  # the last emails that were noted, to undo them
         token_file = self.store.path(".cache", "token")
         self.token = read_text(token_file).strip()
         if len(self.token) < 32:
@@ -91,7 +92,7 @@ class App:
         """All that the page needs, read from the files again whenever one of them changed."""
         s = self.store
         base = {"version": __version__, "demo": self.demo, "today": today(), "options": dict(places.options(), **fields.options()), "statuses": [[k, STATUS_NAMES[k]] for k in STATUSES],
-                "request_kinds": REQUEST_KINDS, "in_folder": list(assistant.IN_FOLDER), "providers": models.offers(), "sites": self.sites, "search": self.job.status, "folder": str(s.root),
+                "request_kinds": REQUEST_KINDS, "how": people.HOW, "person_states": people.STATES, "messages": [[m["id"], m["label"], m.get("limit") or 0] for m in people.messages().values()], "in_folder": list(assistant.IN_FOLDER), "providers": models.offers(), "sites": self.sites, "search": self.job.status, "folder": str(s.root),
                 "command": "py -3 -m app" if sys.platform.startswith("win") else "python3 -m app", "program": str(paths.ROOT), "hands": [] if self.demo else models.hands()}
         if not s.exists():
             return dict(base, setup=True, profile=json.loads(read_text(paths.TEMPLATES / "profile.json", "{}")))
@@ -108,13 +109,16 @@ class App:
 
             profile = safe(s.profile, {})
             have = score.mine(profile)
+            known = safe(s.matches, {})
+            from_match = {m["app"]: m for m in known.values() if m.get("app")}
             for app_id in s.app_ids():
                 a = safe(lambda: s.app(app_id), None)
                 if a:
+                    a["posted"] = a.get("posted") or (from_match.get(app_id) or {}).get("posted") or ""
                     apps.append(self.card(a, profile, have))
-            matches = {k: m if m.get("kind") == "research" else dict(m, rated=score.of(m, profile, have)) for k, m in safe(s.matches, {}).items()}
-            data = {"profile": profile, "answers": safe(s.answers, []), "ideas": safe(s.ideas, []), "tasks": safe(s.tasks, {}), "matches": matches, "helper": safe(lambda: prepare.helper(s, self.demo), ""), "unprepared": safe(lambda: prepare.unprepared(s), []),
-                    "requests": safe(s.requests, []), "state": safe(s.state, {}), "cvs": safe(s.cvs, []), "cv_sources": s.cv_sources(), "apps": apps, "problems": problems, "stamp": stamp,
+            matches = {k: m if m.get("kind") == "research" else dict(m, rated=score.of(m, profile, have)) for k, m in known.items()}
+            data = {"profile": profile, "answers": safe(s.answers, []), "ideas": safe(s.ideas, []), "tasks": safe(s.tasks, {}), "people": safe(lambda: people.load(s), {}), "look": safe(lambda: mail.to_look(s, profile, apps), []), "matches": matches, "helper": safe(lambda: prepare.helper(s, self.demo), ""), "unprepared": safe(lambda: prepare.unprepared(s), []),
+                    "requests": safe(s.requests, []), "state": safe(s.state, {}), "cvs": safe(s.cvs, []), "cv_sources": s.cv_sources(), "apps": apps, "session": prepare.session(apps, {k for k, m in from_match.items() if m.get("state") == "gone"}), "problems": problems, "stamp": stamp,
                     "rights": {k: places.rights(profile, k) for k in (profile.get("search") or {}).get("regions") or {} if k not in ("Remote", "Other")}, "sources": safe(lambda: self.sources(profile), {})}
             self.cache = (stamp, data)
         return dict(base, setup=False, assistant=models.describe(s, self.cache[1]["profile"]), desk=self.desk.view(), **self.cache[1])
@@ -135,7 +139,7 @@ class App:
             pack.append(documents.letter_name(profile, a))
         if a.get("cv") and documents.cv_name(profile) in files:
             pack.append(documents.cv_name(profile))
-        return dict(a, words=documents.words(text), gaps=len(documents.gaps(text)), files=files, rated=rated, pdf=pdf, left=prepare.left(self.store, a, profile), doubts=prepare.doubts(self.store, a), form_url=forms.address(a.get("url")), pack=pack)
+        return dict(a, work=fields.kind_of(a.get("role"), profile.get("search") or {}), words=documents.words(text), gaps=len(documents.gaps(text)), files=files, rated=rated, pdf=pdf, left=prepare.left(self.store, a, profile), doubts=prepare.doubts(self.store, a), form_url=forms.address(a.get("url")), pack=pack, practice=practice.brief(self.store, a, profile))
 
     def one(self, app_id):
         """Everything for one application's page."""
@@ -145,7 +149,7 @@ class App:
         return {"app": self.card(a, profile), "letter": s.letter(app_id), "readable": bool(forms.find(a.get("url"))[0]), "no_ai": prepare.no_ai(s, a), "cv_text": read_text(d / OWN_TEXT),
                 "files": [f for f in s.files(app_id) if f["name"] not in (OWN_FILE, OWN_TEXT)], "own_cv": (d / OWN_FILE).is_file(), "folder": str(d), "posting": s.posting(app_id),
                 "sheet": documents.copy_sheet(profile, a, s.answers(), documents.load_messages()), "cv_name": documents.cv_name(profile),
-                "letter_name": documents.letter_name(profile, a), "region": places.region_of(a, profile), "old_letters": s.old_letters(app_id)}
+                "letter_name": documents.letter_name(profile, a), "region": places.region_of(a, profile), "old_letters": s.old_letters(app_id), "practice": practice.view(s, a=a) if a["status"] != "wish" else None}
 
     def _copy_cv(self, app_id):
         """Puts the chosen CV next to the letter, under its neutral name."""
@@ -233,14 +237,47 @@ class App:
         s, day = self.store, b.get("date") or today()
         self._copy_cv(b.get("id"))
         a = s.update_app(b.get("id"), {"status": "applied", "applied": day, "due": "", "next": ""})
-        for r in s.requests():
-            if r["app"] == a["id"] and r["status"] in ("open", "working") and r["kind"] in ("prepare", "letter", "answers", "cv", "fill"):
-                self.do_request_close({"id": r["id"], "answer": "You sent the application in the meantime."})
+        self._no_more_to_prepare(a["id"])
         task = None
         if b.get("remind"):
             due = (dt.date.fromisoformat(day) + dt.timedelta(days=14)).isoformat()
             task = s.save_task({"title": "Follow up with %s if there is no answer" % a["company"], "app": a["id"], "due": due, "kind": "follow-up"})
         return {"app": a, "task": task}
+
+    def _no_more_to_prepare(self, app_id):
+        for r in self.store.requests():
+            if r["app"] == app_id and r["status"] in ("open", "working") and r["kind"] in ("prepare", "letter", "answers", "cv", "fill"):
+                self.do_request_close({"id": r["id"], "answer": "You sent the application in the meantime."})
+
+    def do_mail_read(self, b):
+        """What a pasted email says and which application it is about. Changes nothing."""
+        return mail.look(self.store, str(b.get("text") or "").encode("utf-8"), "", b.get("app") or "", str(b.get("html") or ""))
+
+    def do_mail(self, b):
+        """You checked what an email says: now it goes into the application."""
+        out = mail.save(self.store, b)
+        self._no_more_to_prepare(out["id"])
+        out["undo"] = secrets.token_hex(8)
+        self.saved = [out] + self.saved[:19]
+        return {k: v for k, v in out.items() if k != "back"}
+
+    def do_mail_undo(self, b):
+        out = next((x for x in self.saved if x["undo"] == b.get("undo")), None)
+        if not out:
+            raise StoreError("This can no longer be undone. Change it in the application.")
+        mail.undo(self.store, out)
+        self.saved.remove(out)
+        return {"id": out["id"]}
+
+    def do_inbox(self, b):
+        """You looked into an inbox that nobody reads for you."""
+        return mail.looked(self.store, b.get("address") or "", b.get("day"))
+
+    def do_session(self, b):
+        """A sending session is over: how many went out in how many minutes, for the next time."""
+        done = {"d": today(), "sent": max(0, int(b.get("sent") or 0)), "minutes": max(1, int(b.get("minutes") or 1))}
+        self.store.set_state(sessions=([done] + list(self.store.state().get("sessions") or []))[:60])
+        return done
 
     def do_letter(self, b):
         got = self.store.save_letter(b.get("id"), b.get("text") or "", b.get("base"))
@@ -320,6 +357,48 @@ class App:
     def do_task_delete(self, b):
         return {"task": self.store.delete_task(b.get("id"))}
 
+    def do_person(self, b):
+        """Somebody at a company: added, or changed."""
+        return people.save(self.store, b.get("fields") or {}, b.get("id") or "")
+
+    def do_person_sent(self, b):
+        """You sent the message yourself."""
+        after, before = people.sent(self.store, b.get("id"), b.get("date") or "", b.get("remind", True))
+        return {"person": after, "before": before}
+
+    def do_person_back(self, b):
+        return people.back(self.store, b.get("id"), b.get("before") or {})
+
+    def do_person_delete(self, b):
+        return {"person": people.remove(self.store, b.get("id"))}
+
+    def do_practice(self, b):
+        """One step of a plan, one question, or a question of your own. Without an application it is about every interview."""
+        s, app_id = self.store, b.get("id") or ""
+        if b.get("step"):
+            return practice.step(s, app_id, b["step"], b.get("done", True))
+        if b.get("add"):
+            return {"new": practice.add(s, app_id, [{"q": b["add"], "a": b.get("tip") or ""}], "you")}
+        if b.get("forget"):
+            return practice.forget(s, app_id, b["forget"])
+        return practice.answer(s, app_id, str(b.get("question") or ""), b.get("text"), b.get("rate"), b.get("skip"))
+
+    def do_round(self, b):
+        """An invitation came: what it is and when. Or you correct one of the two."""
+        return practice.begin(self.store, b.get("id"), b.get("kind") or "", b.get("due"), bool(b.get("new")), link=b.get("link"))
+
+    def do_over(self, b):
+        """The test or the interview is done, and now it is their turn. With "before" it is taken back."""
+        if b.get("before") is not None:
+            if b.get("task"):
+                self.store.delete_task(b["task"])
+            return self.store.update_app(b.get("id"), {k: b["before"].get(k) or "" for k in ("due", "next", "waits")}, log="Not done yet")
+        return practice.over(self.store, b.get("id"), b.get("date") or "")
+
+    def do_project(self, b):
+        """Puts the steps of a small project on the list."""
+        return {"tasks": skills.begin(self.store, b.get("id"))}
+
     def do_match(self, b):
         """Sets a posting aside or takes it back."""
         if b.get("state") not in ("new", "dismissed"):
@@ -351,7 +430,7 @@ class App:
     def do_request(self, b):
         """With a connected model the answer comes by itself. Without one, the request waits for a pasted answer or for an assistant in the folder."""
         by = "model" if self.connected() and b.get("kind") not in assistant.IN_FOLDER else ""
-        r = self.store.add_request(b.get("kind"), b.get("app") or "", b.get("text") or "", by, b.get("match") or "")
+        r = self.store.add_request(b.get("kind"), b.get("app") or "", b.get("text") or "", by, b.get("match") or "", b.get("person") or "")
         if by:
             self.desk.begin()
         return r
@@ -420,8 +499,8 @@ class App:
         r = self._request(b["id"]) if b.get("id") else b
         kind, app_id, text = r.get("kind"), r.get("app") or "", r.get("text") or ""
         if b.get("folder") or kind in assistant.IN_FOLDER:
-            return {"text": assistant.for_folder(self.store, kind, app_id, text)}
-        return {"text": assistant.question(self.store, kind, app_id, text, r.get("match") or "")}
+            return {"text": assistant.for_folder(self.store, kind, app_id, text, r.get("person") or "")}
+        return {"text": assistant.question(self.store, kind, app_id, text, r.get("match") or "", person=r.get("person") or "")}
 
     def do_assistant(self, b):
         """Connects a model. It is only saved when it answers."""
@@ -480,6 +559,8 @@ class App:
         s, to, name = self.store, query.get("to"), query.get("name") or ""
         if to == "resume":
             return read_cv(name, body)
+        if to == "mail":  # only read, the page shows what it says
+            return mail.look(s, body, name, query.get("app") or "")
         if to == "backup":
             s.restore(body)
             return {}
@@ -618,6 +699,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send({"stamp": s.stamp() + today() if s.exists() else "setup", "search": self.app.job.status, "desk": self.app.desk.view()})
         if path == "/api/app":
             return self._send(self.app.one(query.get("id")))
+        if path == "/api/mail":
+            return self._send(mail.inboxes(self.app.store))
+        if path == "/api/skills":
+            return self._send(skills.report(self.app.store))
+        if path == "/api/practice":
+            return self._send(practice.view(self.app.store))
+        if path == "/api/draft":
+            return self._send(people.draft(self.app.store, query.get("person"), query.get("kind") or ""))
+        if path == "/api/results":
+            return self._send(results.report(self.app.store))
         if path == "/api/package":
             return self._send(prepare.package(self.app.store, query.get("id")))
         if path == "/api/text":
