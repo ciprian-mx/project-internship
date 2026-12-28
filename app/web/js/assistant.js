@@ -1,7 +1,7 @@
 // The assistant: leaving something to it, seeing what it does, and what came out.
 import { PASTE, S, act, button, clock, copy, dialog, field, fill, h, head, kept, link, load, plural, post, small, toast } from "./core.js";
 import { connected, goOnWith, hand, join, near, signInAgain, who } from "./connect.js";
-import { formButton, isOpened, markSent, packButton } from "./parts.js";
+import { folderButton, formButton, isOpened, markSent, packButton } from "./parts.js";
 import { aboutBookmark } from "./bookmark.js";
 
 const CHATS = [["ChatGPT", "https://chatgpt.com/"], ["Gemini", "https://gemini.google.com/app"], ["Claude", "https://claude.ai/new"]];
@@ -124,7 +124,7 @@ export function slip(a, alone = "") {
     const open = isOpened(a), how = !a.form_url ? "Read everything once more and send it." : kept.get("bookmark") ? `Open the form, press “Internship app” in your bookmarks bar and then ${PASTE}. Read everything once more and send it.`
       : ["Open the form, read everything once more and send it. ", h("button.link", { type: "button", onclick: aboutBookmark }, "A bookmark can fill it in for you")];
     return box("ready", "Ready to send", [papers(a), h("p", open ? "The form is open in another tab. When you have sent it, say so here." : how), said(last)],
-      a.form_url && (open ? [packButton(a, "Copy the answers again"), formButton(a, "Open it again")] : formButton(a, "Open the form", "primary")), button("Mark as sent", () => markSent({ ...a }), "sent"));
+      a.form_url && (open ? [packButton(a, "Copy the answers again"), formButton(a, "Open the form again")] : formButton(a, "Open the form", "primary")), a.pack.length > 0 && folderButton(a), button("Mark as sent", () => markSent({ ...a }), "sent"));
   }
   const open = a.left.some((x) => /^(?:write|answer|choose)/.test(x)), begun = a.words > 0 || last;
   if (begun || alone) return box("left", "Left for you", [h("ul.links", leftFor(a).map(([t, href]) => h("li", h("a", { href }, t.charAt(0).toUpperCase() + t.slice(1))))), alone && h("p", `This company asks for applications that are written without AI: “${alone}”`), papers(a), said(last)],

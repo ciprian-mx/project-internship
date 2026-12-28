@@ -1,6 +1,6 @@
 // Today: what to do next, how the week is going, and what is new. Also the page with all tips.
 import { S, act, button, date, days, due, grade, h, head, kept, link, list, load, plural, post, toast, when } from "./core.js";
-import { formButton, isOpened, markSent, progress, searchButton, setDone } from "./parts.js";
+import { folderButton, formButton, isOpened, markSent, progress, searchButton, setDone } from "./parts.js";
 import { isBusy, isOpen, prepareMany, request } from "./assistant.js";
 import { connected, who } from "./connect.js";
 import { toWrite } from "./people.js";
@@ -63,7 +63,7 @@ const open = { later: false };
 
 /** One application that only waits for you to send it. */
 const outgoing = (a) => h("li.todo.out", h("a.what", { href: `#/app/${a.id}` }, h("b", a.company), h("span", [a.role, first(a) && [", ", a.deadline === first(a) ? "it closes " : "you wanted to send it ", due(first(a))]])),
-  h("div.row", a.form_url && formButton(a, isOpened(a) ? "Open it again" : "Open the form", "small"), button("Mark as sent", () => markSent({ ...a }), isOpened(a) ? "small sent" : "small")));
+  h("div.row", a.form_url && formButton(a, isOpened(a) ? "Open the form again" : "Open the form", "small"), isOpened(a) && a.pack.length > 0 && folderButton(a, "small"), button("Mark as sent", () => markSent({ ...a }), isOpened(a) ? "small sent" : "small")));
 
 export function render() {
   const items = todo(), out = ready();

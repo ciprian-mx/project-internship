@@ -1,5 +1,5 @@
 // Navigation, keeping the page in step with the files, and keyboard shortcuts.
-import { S, again, fill, get, h, load, onData, plural, toast } from "./core.js";
+import { S, again, fill, get, h, kept, load, onData, plural, toast } from "./core.js";
 import * as today from "./today.js";
 import * as find from "./find.js";
 import * as applications from "./applications.js";
@@ -48,6 +48,7 @@ const typing = () => view.contains(document.activeElement) && document.activeEle
 function added() {
   const m = location.hash.match(/^#\/add\/([^/]*)\/?([^/]*)\/?(.*)/);
   if (!m || S.d.setup) return;
+  kept.set("bookmark", "1"); // it works in this browser
   const text = (x) => { try { return decodeURIComponent(x); } catch { return ""; } };
   history.replaceState(null, "", "#/applications");
   if (/^https?:\/\//.test(text(m[1]))) setTimeout(() => newApplication({ url: text(m[1]), title: text(m[2]), text: text(m[3]) }));
@@ -70,14 +71,14 @@ function draw(force) {
     return void workspace.update().catch(() => 0);
   }
   if (!force && shown === key && typing()) return void (stale = true);
-  const same = shown === key, keep = same ? [window.scrollY, ...[...view.querySelectorAll(".results, .detail")].map((e) => e.scrollTop)] : null;
+  const same = shown === key, keep = same ? [window.scrollY, ...[...view.querySelectorAll(".results, .detail, .rows")].map((e) => e.scrollTop)] : null;
   stale = false;
   view.className = name;
   same ? again(view, () => VIEWS[name].render(args)) : fill(view, VIEWS[name].render(args));
   document.title = `${VIEWS[name].title()} | Internships`;
   if (keep) {
     window.scrollTo(0, keep[0]);
-    [...view.querySelectorAll(".results, .detail")].forEach((e, i) => (e.scrollTop = keep[i + 1] || 0));
+    [...view.querySelectorAll(".results, .detail, .rows")].forEach((e, i) => (e.scrollTop = keep[i + 1] || 0));
   } else {
     window.scrollTo(0, 0);
     if (shown) view.focus({ preventScroll: true });

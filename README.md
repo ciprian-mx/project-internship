@@ -47,11 +47,22 @@ The page of the application then says "Ready to send", or lists what only you ca
 
 ### Helps you send it
 
-**A sending session.** Set a timer, 15 minutes unless you change it in the settings, and go through everything that is ready, the best fit first. You read the letter once more, open the form, send it, mark it as sent, and the next one is there. The app also shows what needs only a little to be ready, and old postings that you can let go.
+**A sending session.** Set a timer, 15 minutes unless you change it in the settings, and go through everything that is ready, the best fit first. Each application has four steps, and each step has its button:
 
-![A sending session: one application at a time, the timer, and what comes next](docs/images/session.png)
+1. Open the form.
+2. Drag your files into it. "Open the folder" shows your CV and your letter. You can leave the folder open, because it always has the files of the application in front of you.
+3. Copy your answers. Press a line in the list, then paste it into the form.
+4. Read it over, send it there and press "Mark as sent". The next one comes.
 
-**Fills in the form.** A bookmark puts your details and answers into the open form and attaches the PDF files. It leaves consent boxes and personal questions, such as gender, to you. For forms where that does not work there is a sheet to copy from, which can stay on top of other windows (Chrome and Edge).
+![A sending session: the four steps, the list to copy from, and the timer](docs/images/session.png)
+
+In Chrome and Edge a small window with all of this stays on top of the form, so you do not have to go back and forth:
+
+<img src="docs/images/session-small.png" width="300" alt="The small window on top of the form: the timer, the folder, the answers to copy, and Mark as sent">
+
+The app also shows what needs only a little to be ready, and old postings that you can let go. The folder and the list are on the page of every application too, under "Form".
+
+**Fills in the form.** A bookmark can do steps 2 and 3 for you: it puts your details and answers into the open form and attaches the PDF files. It leaves consent boxes and personal questions, such as gender, to you.
 
 It never sends an application or a message, and never signs you in anywhere. You read everything and press Submit yourself.
 

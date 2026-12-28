@@ -1,6 +1,6 @@
 // The last step of an application: the questions of the form, the files, and filling it in.
-import { GAP, PASTE, S, act, button, copy, date, dialog, h, kept, list, load, plural, spots, toast, upload } from "./core.js";
-import { dropZone, formButton, isOpened, packButton, size } from "./parts.js";
+import { GAP, INTO, PASTE, S, act, button, copy, date, dialog, h, kept, list, load, plural, spots, toast, upload } from "./core.js";
+import { dropZone, folderButton, formButton, isOpened, packButton, size } from "./parts.js";
 import { handButton, leave } from "./assistant.js";
 import { connected, hand, who } from "./connect.js";
 import { aboutBookmark } from "./bookmark.js";
@@ -20,8 +20,9 @@ function start(d) {
   const a = d.app, has = kept.get("bookmark"), system = (a.form || {}).system;
   if (a.status !== "wish") return false;
   return h("section.start", h("div.bar-title", h("h2", "Fill in the form"), system && h("small", system)),
-    a.form_url ? h("ol.how", h("li", h("b", "Open the form."), " Your answers, the letter and the PDF files are copied for the bookmark."),
-      h("li", h("b", "Press “Internship app” in your bookmarks bar"), `, then ${PASTE}. It fills in what is ready here, attaches the files and shows what is still open. `, h("button.link", { type: "button", onclick: aboutBookmark }, has ? "How it works" : "Get the bookmark")),
+    a.form_url ? h("ol.how", h("li", h("b", "Open the form."), has && " Your answers, the letter and the PDF files are copied for the bookmark."),
+      has ? h("li", h("b", "Press “Internship app” in your bookmarks bar"), `, then ${PASTE}. It fills in what is ready here, attaches the files and shows what is still open. `, h("button.link", { type: "button", onclick: aboutBookmark }, "How it works"))
+        : h("li", h("b", "Drag the files in and copy your answers"), " from the lists below. Or let a bookmark do both at once. ", h("button.link", { type: "button", onclick: aboutBookmark }, "Get the bookmark")),
       h("li", h("b", "Read everything and send it yourself."), " Then mark it as sent here."))
       : h("p", "Add the link to the posting under “Details”. Then you can open the form from here."),
     h("div.row", a.form_url && (isOpened(a) ? [packButton(a, "Copy the answers again", "primary"), formButton(a, "Open the form again")] : formButton(a, "Open the form", "primary")),
@@ -85,6 +86,7 @@ export async function takeQuestions(text, here) {
   } catch {
     return toast("What you copied is not complete. Copy it once more in the form.", { bad: true });
   }
+  kept.set("bookmark", "1"); // it works in this browser
   if (!Array.isArray(p.questions)) return toast(`These are your answers for the form. Press the bookmark there first, then ${PASTE}.`);
   const known = S.d.byId[p.app] || S.d.byId[here];
   const put = async (a) => {
@@ -110,8 +112,8 @@ function files(d) {
     await load();
     if (added.length) toast(`Added ${added.join(", ")}.`);
   };
-  return h("section", h("div.bar-title", h("h2", "Files to upload"), button("Open the folder", () => act("show", { id }, { quiet: true }), "small")),
+  return h("section", h("div.bar-title", h("h2", "Files to upload"), folderButton(d.app, "small")),
     rows.length > 0 && h("ul.files", rows.map((f) => h("li", h("a", { href: `/file/app/${id}/${encodeURIComponent(f.name)}`, target: "_blank" }, f.name), h("small", size(f.size)),
-      h("span.row", button("Copy its path", (e) => copy(f.path, e.target, "Path copied. In the upload window, paste it into “File name” and press Enter."), "small"), !own(f) && button("Delete", () => act("file_delete", { id, name: f.name }), "small"))))),
+      h("span.row", button("Copy its path", (e) => copy(f.path, e.target, `The path is copied. In the window that asks for a file, ${INTO}.`), "small"), !own(f) && button("Delete", () => act("file_delete", { id, name: f.name }), "small"))))),
     !rows.length && h("p.soft", "Your CV and the PDF of the letter show up here as soon as they are ready."), dropZone("Drop other files here, such as a transcript.", "Choose a file", send));
 }

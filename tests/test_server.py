@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from app import __version__, documents, models, paths, postings, server
+from app import __version__, documents, folder, models, paths, postings, server
 from app.demo import small_pdf
 from app.server import App, make_server, running_at, take_over
 from app.store import Store, StoreError
@@ -288,6 +288,34 @@ class Server(Running):
         one, card = json.loads(self.ask("/api/app?id=" + a)[1]), self.all()["apps"][0]
         self.assertEqual((one["readable"], one["no_ai"], card["form_url"][-6:], card["pack"]), (True, "", "/apply", ["Nora-Lin_Sample_Cover_Letter.pdf", "Nora-Lin_Sample_CV.pdf"]))
         self.assertEqual(self.ask("/api/package?id=nobody")[0], 400)
+
+    def test_the_folder_to_upload_from(self):
+        a, b = (self.store.create_app({"company": c, "role": "Intern"})["id"] for c in ("Acme", "Boats"))
+        look = lambda i: json.loads(self.ask("/api/app?id=" + i)[1])["upload"]
+        with mock.patch.object(folder, "show") as shown:
+            with self.assertRaisesRegex(AssertionError, "There is no file to upload yet"):
+                self.do("show", {"id": a})
+            self.store.add_cv("CV.pdf", small_pdf(["Nora"]))
+            for i in (a, b):
+                self.do("app", {"id": i, "changes": {"cv": "CV.pdf"}})
+            got = self.do("show", {"id": a, "open": False})
+            self.assertEqual(([f["name"] for f in got["files"]], got["here"], shown.call_count), (["Nora-Lin_Sample_CV.pdf"], True, 0))
+            self.assertEqual((look(a)["here"], look(b)["here"], Path(look(b)["path"])), (True, False, self.store.path("upload")))
+            self.do("show", {"id": b})
+            self.do("show", {"cv": "CV.pdf"})
+            self.do("show", {})
+            with self.assertRaisesRegex(AssertionError, "no longer exists"):
+                self.do("show", {"cv": "gone.pdf"})
+        self.assertEqual([Path(c[0][0]) for c in shown.call_args_list], [self.store.path("upload", "Nora-Lin_Sample_CV.pdf"), self.store.path("cvs", "CV.pdf"), self.store.root])
+        self.assertEqual((look(a)["here"], look(b)["here"]), (False, True))
+        self.store.save_letter(a, "Dear team,\n\nI built a boat.")
+        self.do("app", {"id": a, "changes": {"letter": {"title": "Cover letter"}}})
+        self.do("show", {"id": a, "open": False})
+        self.do("letter_pdf", {"id": a})
+        self.assertEqual([f["name"] for f in look(a)["files"]], ["Nora-Lin_Sample_CV.pdf", "Nora-Lin_Sample_Cover_Letter_Acme.pdf"])
+        self.assertTrue(self.store.path("upload", "Nora-Lin_Sample_Cover_Letter_Acme.pdf").is_file())  # it holds this application, so the new letter comes by itself
+        own = [g for g in json.loads(self.ask("/api/app?id=" + a)[1])["sheet"] if g.get("kind") == "own"]
+        self.assertEqual([(r["label"], r["value"]) for r in own[0]["rows"]], [("Cover letter, as text", "Dear team,\n\nI built a boat.")])  # for a form with a field instead of a file
 
     def test_who_could_do_it_on_this_computer(self):
         with mock.patch.object(models, "program", lambda p: "/bin/x" if p == "antigravity" else ""), mock.patch.dict(models._hands, time=0):

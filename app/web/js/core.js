@@ -36,7 +36,7 @@ export function fill(el, ...kids) {
 /** Fills el again and puts the keyboard focus back onto the same control. */
 export function again(el, build) {
   const sign = (x) => x.tagName + (x.getAttribute("aria-label") || (x.tagName === "SELECT" ? "" : x.textContent)), all = () => [...el.querySelectorAll("a, button, input, select, textarea, summary")];
-  const on = el.contains(document.activeElement) && document.activeElement !== el ? document.activeElement : null, before = on ? all() : [], at = before.indexOf(on);
+  const now = el.ownerDocument.activeElement, on = el.contains(now) && now !== el ? now : null, before = on ? all() : [], at = before.indexOf(on);
   const nth = on ? before.filter((x) => sign(x) === sign(on)).indexOf(on) : -1, caret = on && /^(search|text|url|password|tel)$/.test(on.type) ? on.selectionStart : null;
   fill(el, build());
   if (at < 0) return;
@@ -52,7 +52,8 @@ export const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s
 export const list = (items, and = " and ") => (items.length < 2 ? items.join("") : items.slice(0, -1).join(", ") + and + items[items.length - 1]);
 
 // ---------------------------------------------------------------- requests to the app
-export const S = { d: null, online: true };
+/** d: all data. beside: the small window that stays on top of a form, see sheet.js. upload: the application whose files are in the folder to upload from. */
+export const S = { d: null, online: true, beside: null, upload: "" };
 
 async function send(path, options) {
   let r;
@@ -173,6 +174,8 @@ const mac = /Mac|iPhone|iPad/.test(navigator.platform);
 /** The keys for pasting, as they are called on this computer. */
 export const PASTE = mac ? "⌘V" : "Ctrl+V";
 export const BAR = mac ? "⌘ Shift B" : "Ctrl+Shift+B";
+/** What to do with a copied path in the window in which a browser asks for a file. */
+export const INTO = mac ? "press ⌘ Shift G, paste it and press Enter" : /Win/.test(navigator.platform) ? "paste it into “File name” and press Enter" : "press Ctrl+L, paste it and press Enter";
 
 /** Copies text at once, without waiting for the browser: for a press that also opens another tab. */
 export function copyNow(text, doc = document) {
@@ -205,16 +208,18 @@ export async function copy(text, el, note) {
 }
 
 // ---------------------------------------------------------------- messages and dialogs
+/** A short message, with “Undo” when there is an action. It shows up where you are: in the page or in the small window beside a form. */
 export function toast(text, { bad, action, label } = {}) {
-  let box = document.getElementById("toasts");
-  if (!box) document.body.append((box = h("div", { id: "toasts", role: "status", "aria-live": "polite" })));
+  const doc = S.beside && (document.hidden || S.beside.document.hasFocus()) ? S.beside.document : document;
+  let box = doc.getElementById("toasts");
+  if (!box) doc.body.append((box = h("div", { id: "toasts", role: "status", "aria-live": "polite" })));
   const t = h("div.toast", { class: bad ? "bad" : "" }, h("span", text));
   const close = () => t.remove();
   if (action) t.append(h("button", { type: "button", onclick: () => (close(), action()) }, label || "Undo"));
   t.append(h("button.x", { type: "button", "aria-label": "Close", onclick: close }, "×"));
   box.append(t);
   while (box.children.length > 3) box.firstChild.remove();
-  setTimeout(close, bad ? 12000 : action ? 9000 : 4000);
+  doc.defaultView.setTimeout(close, bad ? 12000 : action ? 9000 : 4000);
 }
 
 export function dialog(title, body, buttons, kind) {

@@ -75,7 +75,7 @@ Languages: Python, SQL
 
 **read: what the app could not.** `python -m app matches --unread` lists new postings that nobody has read yet. The app reads most of them by itself while it is open. Some sites, Workday above all, often refuse programs. When the person asks for it and you have a browser on their computer: open these postings one after the other, a few seconds apart, the best fit first. Write the main points into a file, close to the words of the posting: level, graduation, dates, length, languages, visa, skills under "Requirements:" and "Nice to have:", pay, and "Application deadline: 31 January 2027" if there is one. Then run `python -m app read ID FILE`, which gives the verdict and the score. Set aside the ones that are offline: `python -m app match ID --dismiss`. If a site asks for proof of being human, leave it.
 
-**fill: the form, together.** Only when the person is there and asked for it. Open the form in the browser and fill in the answers and what the copy sheet has (`show ID --json`, under `application` and `sheet`). Leave sign-in, files and consent boxes to them, and stop before the last button. After they have sent it: `python -m app update ID status=applied`. The person can also do this without you: the bookmark of the app fills in the open form and attaches the files.
+**fill: the form, together.** Only when the person is there and asked for it. Open the form in the browser and fill in the answers and what the copy sheet has (`show ID --json`, under `application` and `sheet`). Leave sign-in, files and consent boxes to them, and stop before the last button. The files to drag in are behind "Open the folder" on the page of the application. After they have sent it: `python -m app update ID status=applied`. The person can also do this without you: the bookmark of the app fills in the open form and attaches the files.
 
 ## Every day
 
@@ -95,6 +95,7 @@ private/cvs/                             CV versions as PDF; sources in private/
 private/matches.json                     what the search found, with verdict, reasons and the skills each posting names
 private/applications/ID/practice.json    plan, answers and links for an assessment or an interview; private/practice.json for all
 private/people.json                      people, drafts and what was sent
+private/upload/                          copies of the files for the form that the person fills in now; the app keeps it right, so change the originals
 private/tasks.json, private/ideas.json   to-do list and tips
 private/claude/requests.json             requests, whoever does them
 private/keys.json                        keys of connected models: not for you
@@ -124,6 +125,7 @@ Python standard library only, 3.8 or newer, no build step.
 | `app/results.py`, `app/skills.py` | compare what got further; count the skills that good postings ask for |
 | `app/assistant.py`, `app/models.py` | write the question for a model, check and save its answer, and connect models |
 | `app/documents.py` | letters and CVs as PDF, file names, the copy sheet, the calendar |
+| `app/folder.py` | the folder to upload from: the files of one application, always in the same place |
 | `app/store.py` | reads and writes the data |
 | `app/server.py`, `app/web/` | the page in the browser |
 | `app/guard.py` | the privacy check |

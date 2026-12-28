@@ -59,8 +59,8 @@ def fill(text, profile, app, person=None):
     return re.sub(r"\{(%s)\}" % "|".join(values), lambda m: values[m.group(1)], text or "")
 
 
-def copy_sheet(profile, app, answers, messages):
-    """[{title, rows: [{label, value, alt: [...]}]}]: every value a form may ask for, ready to copy."""
+def copy_sheet(profile, app, answers, messages, letter=""):
+    """[{title, kind, rows: [{label, value, alt: [...]}]}]: every value a form may ask for, ready to copy. kind is "own" for what belongs to this application, "common" or "message"."""
     p, s, a = profile.get("person") or {}, profile.get("studies") or {}, profile.get("available") or {}
     place = places.where(app)
     if place in ("", "Remote", "Other"):
@@ -99,14 +99,17 @@ def copy_sheet(profile, app, answers, messages):
     if extra:
         groups.append({"title": "More", "rows": extra})
     own = [{"label": x.get("q") or "Answer", "value": fill(x.get("a"), profile, app), "alt": [], "long": True} for x in app.get("answers") or [] if x.get("a")]
+    title = "Answers for %s" if own else "For %s"
+    if app.get("letter") and letter.strip() and not gaps(letter):
+        own.append({"label": "%s, as text" % (app["letter"].get("title") or "Cover letter"), "value": letter.strip(), "alt": [], "long": True})
     if own:
-        groups.append({"title": "Answers for %s" % app.get("company"), "rows": own})
+        groups.append({"title": title % app.get("company"), "kind": "own", "rows": own})
     common = [{"label": x.get("q") or "Answer", "value": fill(x.get("a"), profile, app), "alt": [], "long": True} for x in answers if x.get("a")]
     if common:
-        groups.append({"title": "Common questions", "rows": common})
+        groups.append({"title": "Common questions", "kind": "common", "rows": common})
     texts = [{"label": x["label"], "value": fill(x["text"], profile, app), "alt": [], "long": True} for x in messages]
     if texts:
-        groups.append({"title": "Messages", "rows": texts})
+        groups.append({"title": "Messages", "kind": "message", "rows": texts})
     for g in groups:
         for r in g["rows"]:
             r["gaps"] = len(gaps(r["value"]))

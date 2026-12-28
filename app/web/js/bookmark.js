@@ -268,4 +268,7 @@ export function explain() {
       h("li", h("b", "On a posting"), " it brings the posting into the app, also from sites that refuse programs, such as LinkedIn."),
       h("li", "It never sends a form, and it never ticks a box in which you agree to something.")));
 }
-export const aboutBookmark = () => dialog("One button for forms and postings", explain(), (close) => [button("Done", () => (kept.set("bookmark", "1"), close(), window.dispatchEvent(new Event("redraw"))), "primary")]);
+export function aboutBookmark() {
+  const have = (yes, close) => () => (kept.set("bookmark", yes), close(), window.dispatchEvent(new Event("redraw")));
+  dialog("One button for forms and postings", explain(), (close) => (kept.get("bookmark") ? [button("I do not have it any more", have("", close)), button("Close", close, "primary")] : [button("Not now", close), button("I have it now", have("1", close), "primary")]));
+}

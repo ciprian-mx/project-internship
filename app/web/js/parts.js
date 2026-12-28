@@ -1,5 +1,5 @@
 // Pieces that several pages use.
-import { PASTE, S, act, button, clock, copyNow, dialog, field, get, h, kept, load, onData, plural, post, small, toast } from "./core.js";
+import { INTO, PASTE, S, act, button, clock, copy, copyNow, dialog, field, get, h, kept, load, onData, plural, post, small, toast } from "./core.js";
 
 // ---------------------------------------------------------------- tasks
 export async function setDone(id, done) {
@@ -69,13 +69,16 @@ onData(() => Object.keys(packs).forEach((k) => delete packs[k]));
 /** Whether you opened the form of this application a moment ago. */
 export const isOpened = (a) => opened.has(a.id);
 const pack = (a) => (packs[a.id] = packs[a.id] || get("/api/package?id=" + encodeURIComponent(a.id)).then((p) => (packs[a.id] = JSON.stringify(p))));
-const point = (a) => () => void Promise.resolve(pack(a)).catch(() => delete packs[a.id]); // so that it is ready when you press
+const hasMark = () => !!kept.get("bookmark"); // without the bookmark nobody can use what is copied for it
+const point = (a) => () => hasMark() && void Promise.resolve(pack(a)).catch(() => delete packs[a.id]); // so that it is ready when you press
+const again = () => setTimeout(() => window.dispatchEvent(new Event("redraw")), 200);
 
-function isCopied(a, ok) {
-  opened.add(a.id), sessionStorage.setItem("opened", JSON.stringify([...opened]));
+function isUsed(a) {
+  opened.add(a.id), sessionStorage.setItem("opened", JSON.stringify([...opened])), again();
+}
+function isCopied(ok) {
   if (!ok) toast("The browser did not allow copying your answers for the bookmark. Copy them one by one from the sheet.", { bad: true });
-  else toast(kept.get("bookmark") ? `Your answers are copied. In the form, press “Internship app” in your bookmarks bar, then ${PASTE}.` : "Your answers are copied. The bookmark “Internship app” puts them into the form.");
-  setTimeout(() => window.dispatchEvent(new Event("redraw")), 200);
+  else toast(`Your answers are copied. In the form, press “Internship app” in your bookmarks bar, then ${PASTE}.`);
 }
 /** Runs with the answers of an application, at once when they are here already. */
 const withPack = (a, e, run) => {
@@ -84,11 +87,26 @@ const withPack = (a, e, run) => {
   e.preventDefault();
   p.then((text) => run(text, true), (x) => (delete packs[a.id], toast(x.message, { bad: true })));
 };
-/** Opens the form in another tab. Your answers, the letter and the files are copied first, for the bookmark that fills in the form. */
-export const formButton = (a, text, kind = "") => h("a.btn", { class: kind, href: a.form_url, target: "_blank", rel: "noreferrer", onpointerenter: point(a), onfocus: point(a),
-  onclick: (e) => withPack(a, e, (p, later) => { const ok = copyNow(p); if (later) window.open(a.form_url, "_blank", "noopener,noreferrer"); isCopied(a, ok); }) }, text);
-/** Copies the answers once more, for a form that is open already. */
-export const packButton = (a, text, kind = "") => button(text, (e) => withPack(a, e, (p) => isCopied(a, copyNow(p))), kind, { onpointerenter: point(a), onfocus: point(a) });
+/** Opens the form in another tab, and puts its files into the folder to upload from. With the bookmark your answers are copied first, so that it can fill in the form. */
+export const formButton = (a, text, kind = "") => h("a.btn", { class: kind, href: a.form_url, target: "_blank", rel: "noreferrer", onpointerenter: point(a), onfocus: point(a), onclick: (e) => {
+  const doc = e.currentTarget.ownerDocument;
+  layOut(a), isUsed(a);
+  if (hasMark()) withPack(a, e, (p, later) => { const ok = copyNow(p, doc); if (later) doc.defaultView.open(a.form_url, "_blank", "noopener,noreferrer"); isCopied(ok); });
+} }, text);
+/** Copies the answers for the bookmark once more, for a form that is open already. */
+export const packButton = (a, text, kind = "") => hasMark() && button(text, (e) => { const doc = e.currentTarget.ownerDocument; withPack(a, e, (p) => isCopied(copyNow(p, doc))); }, kind, { onpointerenter: point(a), onfocus: point(a) });
+
+// ---------------------------------------------------------------- the folder to upload from
+const looked = new Set(); // applications whose folder you opened since the page was opened
+export const isLooked = (a) => looked.has(a.id);
+/** Puts the files of an application into the folder, and opens it when you want to see it. It is always the same folder, so its window shows the right files also when it was open before. */
+export async function layOut(a, open = false) {
+  const r = await act("show", { id: a.id, open }, { quiet: true });
+  if (r) S.upload = a.id;
+  return r;
+}
+export const folderButton = (a, kind = "") => button("Open the folder", async () => { if (await layOut(a, true)) looked.add(a.id), again(); }, kind, { title: "It has the files for this form, to drag them in" });
+export const pathButton = (path, text, kind = "small") => button(text, (e) => copy(path, e.currentTarget, `The path is copied. In the window that asks for a file, ${INTO}.`), kind, { title: "For a form that only lets you choose a file" });
 
 // ---------------------------------------------------------------- adding one
 /** What the title of a page says about its posting, such as "Acme hiring ML Intern in Berlin | LinkedIn", "ML Intern at Acme" or "ML Intern | Acme". The bookmark may have found it out already. */

@@ -10,7 +10,6 @@ import json
 import os
 import re
 import secrets
-import subprocess
 import sys
 import threading
 import time
@@ -19,9 +18,9 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import __version__, assistant, boards, discover, documents, fields, forms, mail, models, paths, people, places, postings, practice, prepare, results, resume, score, search, skills, sources
+from . import __version__, assistant, boards, discover, documents, fields, folder, forms, mail, models, paths, people, places, postings, practice, prepare, results, resume, score, search, skills, sources
 from .prepare import why_unread
-from .store import OWN_FILE, OWN_TEXT, REQUEST_KINDS, STATUS_NAMES, STATUSES, Conflict, Store, StoreError
+from .store import OWN_FILE, OWN_TEXT, REQUEST_KINDS, STATUS_NAMES, STATUSES, UPLOAD, Conflict, Store, StoreError
 from .util import now, read_bytes, read_text, today, utc_offset, write_text
 
 PORT = 8787
@@ -147,8 +146,8 @@ class App:
         self._copy_cv(app_id)
         a, profile, d = s.app(app_id), s.profile(), s.app_dir(app_id)
         return {"app": self.card(a, profile), "letter": s.letter(app_id), "readable": bool(forms.find(a.get("url"))[0]), "no_ai": prepare.no_ai(s, a), "cv_text": read_text(d / OWN_TEXT),
-                "files": [f for f in s.files(app_id) if f["name"] not in (OWN_FILE, OWN_TEXT)], "own_cv": (d / OWN_FILE).is_file(), "folder": str(d), "posting": s.posting(app_id),
-                "sheet": documents.copy_sheet(profile, a, s.answers(), documents.load_messages()), "cv_name": documents.cv_name(profile),
+                "files": [f for f in s.files(app_id) if f["name"] not in (OWN_FILE, OWN_TEXT)], "own_cv": (d / OWN_FILE).is_file(), "upload": folder.look(s, a, profile), "posting": s.posting(app_id),
+                "sheet": documents.copy_sheet(profile, a, s.answers(), documents.load_messages(), s.letter(app_id)["text"]), "cv_name": documents.cv_name(profile),
                 "letter_name": documents.letter_name(profile, a), "region": places.region_of(a, profile), "old_letters": s.old_letters(app_id), "practice": practice.view(s, a=a) if a["status"] != "wish" else None}
 
     def _copy_cv(self, app_id):
@@ -599,18 +598,19 @@ class App:
         return {"stopping": bool(self.stop)}
 
     def do_show(self, b):
-        """Opens the folder in the file manager, with the file selected."""
-        if b.get("cv"):
-            target = self.store.path("cvs", Path(b["cv"]).name)
-        elif b.get("id"):
-            target = self.store.app_dir(b["id"])
-            if b.get("name"):
-                target = target / Path(b["name"]).name
-        else:
-            target = self.store.root
+        """Opens a folder in the file manager: the one to upload from with the files of an application, a CV version, or all of your data. With open: false the files are only put there."""
+        s = self.store
+        if b.get("id"):
+            names = folder.lay_out(s, b["id"])
+            if b.get("open") is not False:
+                if not names:
+                    raise StoreError("There is no file to upload yet. Choose a CV first.")
+                folder.show(s.path(UPLOAD, names[0]))
+            return folder.look(s, s.app(b["id"]), s.profile())
+        target = s.path("cvs", Path(b["cv"]).name) if b.get("cv") else s.root
         if not target.exists():
             raise StoreError("That file no longer exists.")
-        show_in_folder(target)
+        folder.show(target)
         return {}
 
 
@@ -619,19 +619,6 @@ def read_cv(name, data):
         return resume.read(name, data)
     except resume.Unreadable as e:
         raise StoreError(str(e))
-
-
-def show_in_folder(target):
-    target = Path(target).resolve()
-    if sys.platform.startswith("win"):
-        if target.is_dir():
-            os.startfile(str(target))  # noqa: only exists on Windows
-        else:
-            subprocess.Popen('explorer /select,"%s"' % target)
-    elif sys.platform == "darwin":
-        subprocess.Popen(["open", str(target)] if target.is_dir() else ["open", "-R", str(target)])
-    else:
-        subprocess.Popen(["xdg-open", str(target if target.is_dir() else target.parent)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 # ---------------------------------------------------------------- HTTP

@@ -8,6 +8,7 @@ private/
   applications/<id>/      application.json, letter.md, posting.txt, practice.json and the files to upload
   claude/requests.json    what you asked your assistant to do from the app
   keys.json               the key of a model that you connected; never in backups and never shown again
+  upload/                 copies of the files for the form that you fill in now (app/folder.py)
   trash/, backups/        nothing is deleted for good
 
 Files are read from disk every time, so a change made by an assistant or in an editor shows up in the
@@ -44,7 +45,8 @@ OWN_TEXT = "own_cv.md"  # its text, when the app made the PDF
 KEYS = "keys.json"
 PRACTICE = "practice.json"  # answers and plans for assessments and interviews, for one application or for all
 INSIDE = ("application.json", "letter.md", PRACTICE)  # files of an application that the app writes and does not list
-APART = ("backups", "trash", ".cache", KEYS)  # never in a backup
+UPLOAD = "upload"
+APART = ("backups", "trash", ".cache", UPLOAD, KEYS)  # never in a backup, and a change there is no news for the page
 LEVELS = ("bachelor", "master", "phd")
 # Parts of the profile that are lists of your own choices: a value of None takes an entry away.
 CHOICES = (("work",), ("search", "regions"), ("search", "roles"), ("search", "words"), ("search", "positions"), ("search", "sources"))
@@ -631,7 +633,7 @@ class Store:
         """Changes whenever any file of the store changes."""
         parts = []
         for base, dirs, names in os.walk(self.root):
-            dirs[:] = [d for d in dirs if d not in ("backups", "trash", ".cache")]
+            dirs[:] = [d for d in dirs if base != str(self.root) or d not in APART]
             for n in names:
                 if n.endswith((".tmp", ".part")) or n == KEYS:
                     continue

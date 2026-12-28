@@ -26,6 +26,17 @@ class Documents(WithStore):
         self.assertEqual(rows["Do you need sponsorship?"]["value"], "No")
         self.assertIn("Full name", rows)
 
+    def test_the_letter_can_be_copied_too_once_it_is_complete(self):
+        a = self.store.create_app({"company": "Acme", "letter": {"title": "Message to the hiring team"}, "answers": [{"q": "Why us?", "a": "The boats."}, {"q": "Anything else?", "a": ""}]})
+        own = lambda app, letter="": [(g["title"], [(r["label"], r["value"]) for r in g["rows"]]) for g in documents.copy_sheet(self.store.profile(), app, [], documents.load_messages(), letter) if g.get("kind") == "own"]
+        answers, text = [("Why us?", "The boats.")], ("Message to the hiring team, as text", "Dear team,\n\nHello.")
+        self.assertEqual(own(a, "Dear team,\n\nHello.\n"), [("Answers for Acme", answers + [text])])
+        self.assertEqual(own(a, "Dear team, [say why you like boats]"), [("Answers for Acme", answers)])  # nothing with a gap in it
+        self.assertEqual(own(dict(a, answers=[]), "Dear team,\n\nHello."), [("For Acme", [text])])
+        self.assertEqual((own(dict(a, letter=None), "Dear team, hello."), own(dict(a, answers=[]))), ([("Answers for Acme", answers)], []))  # this form takes no letter, or there is none yet
+        kinds = [g.get("kind") for g in documents.copy_sheet(self.store.profile(), a, [{"q": "When?", "a": "Soon"}], documents.load_messages())]
+        self.assertEqual([k for k in kinds if k], ["own", "common", "message"])
+
     def test_no_statement_about_a_right_to_work_that_is_not_known(self):
         self.store.save_profile({"person": {"citizenship": []}})
         a = self.store.create_app({"company": "Acme", "location": "Berlin, Germany"})
