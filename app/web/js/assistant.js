@@ -152,7 +152,7 @@ export function request(r, { bare } = {}) {
 }
 
 /** The little Markdown that answers contain: headings, lists, bold. */
-function prose(text) {
+export function prose(text) {
   const bold = (s) => s.split(/\*\*(.+?)\*\*/g).map((x, i) => (i % 2 ? h("b", x) : x)), out = [];
   let items = null;
   for (const line of text.split("\n").map((x) => x.trim())) {

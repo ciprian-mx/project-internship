@@ -15,6 +15,12 @@ class Fields(unittest.TestCase):
         for title in ("Mechanical Engineer Intern", "Sales Engineer Intern", "Hardware Intern", "Senior Software Engineer", "Product Manager Intern", "Marketing Intern", "Civil Engineer Intern"):
             self.assertEqual(self.names(title, TECH), [], title)
 
+    def test_a_title_that_only_says_ai(self):
+        for title in ("AI Intern", "Intern, AI", "Internship - AI", "Applied AI Intern", "Generative AI Internship", "GenAI Intern", "AI Trainee (m/f/d)", "Stage AI"):
+            self.assertEqual(self.names(title, {"roles": {"ml": 3}}), ["Machine learning and AI"], title)
+        for title in ("Retail Intern", "Marketing Intern, AI", "AI Sales Intern", "Email Intern"):
+            self.assertEqual(self.names(title, {"roles": {"ml": 3}}), [], title)
+
     def test_other_fields_find_what_others_skip(self):
         for key, title in {"marketing": "Social Media Marketing Intern", "mechanical": "Mechanical Engineer Intern", "finance": "Investment Banking Summer Analyst", "law": "Legal Intern", "design": "UX Design Intern",
                            "life": "Clinical Research Intern", "civil": "Civil Engineer Intern", "people": "HR Intern", "sales": "Business Development Intern", "hospitality": "Hotel Operations Intern",

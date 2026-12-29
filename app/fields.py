@@ -14,7 +14,8 @@ FIELDS = [
     ("ml", "Machine learning and AI",
      r"machine learning|\bml\b|deep learning|\bnlp\b|\bllms?\b|language model|computer vision|reinforcement learning|perception|mlops|ml infra|"
      r"research engineer|artificial intelligence|\bai (engineer|developer|software|research|scientist|systems|infrastructure|platform|compiler|agents?|product engineer)|"
-     r"\bai ?/ ?ml\b|(software|research|ml) engineer.{0,20}\bai\b|\bai\b.{0,25}(engineer|developer|software)", ""),
+     r"\bai ?/ ?ml\b|(software|research|ml) engineer.{0,20}\bai\b|\bai\b.{0,25}(engineer|developer|software)|"
+     r"\b(applied|generative|gen|agentic|conversational) ?ai\b|\bai (intern|trainee|working student|werkstudent|praktik|stag)|\b(intern|internship|trainee|praktikum|stage)\W{1,4}ai\b", ""),
     ("research", "Research", r"research|forschung|applied scientist|scientist intern|recherche|ricerca|investigaci[oó]n", ""),
     ("data", "Data and analytics", r"data scien|data analy|analytics|data engineer|quant|\bdata intern|business intelligence|\bbi (analyst|intern|developer)|statisti", ""),
     ("software", "Software",

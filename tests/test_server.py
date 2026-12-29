@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-from app import __version__, documents, folder, models, paths, postings, server
+from app import __version__, documents, folder, models, paths, postings, search, server
 from app.demo import small_pdf
 from app.server import App, make_server, running_at, take_over
 from app.store import Store, StoreError
@@ -106,6 +106,16 @@ class Server(Running):
         self.assertFalse(take_over(port, "wrong"))
         self.assertTrue(take_over(port, self.app.token))
         self.assertEqual(running_at(port), {})
+
+    def test_changes_right_after_each_other(self):
+        """The saved postings are judged with the last profile, however long the first round takes."""
+        seen, go = [], threading.Event()
+        with mock.patch.object(search, "refresh", side_effect=lambda store, profile, everything: (seen.append(profile["search"]["season"]), go.wait(5))):
+            for season in (2028, 2029, 2030):
+                self.do("profile", {"changes": {"search": {"season": season}}})
+            go.set()
+            self.assertTrue(self.wait(lambda: not self.app.judge))
+        self.assertEqual((seen[-1], len(seen) < 4), (2030, True))
 
     def test_you_know_better(self):
         head = {"X-Token": self.app.token}
@@ -470,6 +480,53 @@ class Demo(Running):
         for name, body in (("assistant", {"provider": "codex"}), ("look_up", {"url": "https://example.com"}), ("follow", {"url": "https://example.com"}), ("search", {}), ("sign_in", {"provider": "codex"}), ("hand", {"kind": "read"}), ("form", {"id": a})):
             with self.assertRaisesRegex(AssertionError, "demo", msg=name):
                 self.do(name, body)
+
+
+class Chat(Running):
+    """The agent over the web, as the page uses it. What it can do is tested in test_tools.py and test_agent.py."""
+
+    def setUp(self):
+        super().setUp()
+        self.store.add_matches({"m1": Server.MATCH, "m2": dict(Server.MATCH, company="Birch", fit={"verdict": "open", "why": [], "facts": {}, "quote": ""})})
+
+    def done(self):
+        self.assertTrue(self.wait(lambda: not self.app.agent.thread))
+        return json.loads(self.ask("/api/chat")[1])
+
+    wait = Server.wait
+
+    def test_an_order_and_its_way_back(self):
+        self.assertEqual(self.ask("/api/chat", {"ready": "bare"})[0], 403)  # another page cannot give orders
+        self.assertEqual(json.loads(self.ask("/api/chat")[1])["messages"], [])
+        self.assertEqual(self.do("chat", {"ready": "bare", "at": "#/find"})["messages"][0]["text"], "Remove everything without details")
+        chat = self.done()
+        slip = chat["messages"][-1]["did"][0]
+        self.assertEqual((slip["names"], self.store.matches()["m1"]["state"], chat["busy"]), (["Acme, ML Intern"], "dismissed", False))
+        self.assertEqual(self.do("chat_undo", {"id": slip["id"]}), {"undone": "1 posting set aside", "stays": ""})
+        self.assertEqual((self.store.matches()["m1"]["state"], self.done()["messages"][-1]["did"][0]["undone"]), ("new", True))
+        with self.assertRaisesRegex(AssertionError, "400: This was taken back already"):
+            self.do("chat_undo", {"id": slip["id"]})
+        self.assertEqual(self.do("chat_clear")["messages"], [])
+
+    def test_what_the_page_looks_at(self):
+        before = json.loads(self.ask("/api/stamp")[1])
+        self.assertEqual((before["agent"]["busy"], self.all()["agent"]), (False, before["agent"]))
+        self.do("chat", {"ready": "best"})
+        self.done()
+        after = json.loads(self.ask("/api/stamp")[1])
+        self.assertEqual((after["stamp"], after["agent"]["rev"] == before["agent"]["rev"]), (before["stamp"], False))  # only the chat is loaded again
+
+    def test_with_a_connected_model(self):
+        with self.assertRaisesRegex(AssertionError, "400: Nobody can read this yet"):
+            self.do("chat", {"text": "remove Birch"})
+        self.store.save_profile({"assistant": {"provider": "claude_code"}})
+        with mock.patch.object(models, "ask", side_effect=[models.Problem("Sign in first.", sign_in=True), '{"say": "Birch is gone.", "do": [{"tool": "remove", "company": "Birch"}], "done": true}']):
+            self.do("chat", {"text": "remove Birch"})
+            self.assertEqual(self.done()["messages"][-1]["problem"], "Sign in first.")
+            self.do("chat_again")
+            self.assertEqual(self.done()["messages"][-1]["text"], "Birch is gone.")
+        self.assertEqual(self.do("chat_stop")["busy"], False)
+        self.assertEqual(self.store.matches()["m2"]["state"], "dismissed")
 
 
 class Emails(Running):

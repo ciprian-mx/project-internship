@@ -7,7 +7,6 @@ are open in the same browser can neither read nor change anything.
 import datetime as dt
 import http.server
 import json
-import os
 import re
 import secrets
 import sys
@@ -18,7 +17,7 @@ import webbrowser
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-from . import __version__, assistant, boards, discover, documents, fields, folder, forms, mail, models, paths, people, places, postings, practice, prepare, results, resume, score, search, skills, sources
+from . import __version__, agent, assistant, boards, discover, documents, fields, folder, forms, mail, models, paths, people, places, postings, practice, prepare, results, resume, score, search, skills, sources
 from .prepare import why_unread
 from .store import OWN_FILE, OWN_TEXT, REQUEST_KINDS, STATUS_NAMES, STATUSES, UPLOAD, Conflict, Store, StoreError
 from .util import now, read_bytes, read_text, today, utc_offset, write_text
@@ -73,9 +72,12 @@ class SearchJob:
 
 
 class App:
-    def __init__(self, store=None, demo=False):
-        self.store, self.demo = store or Store(), demo
+    def __init__(self, store=None, demo=False, command=False):
+        """command: a program that ends in a moment, so nothing may begin in the background."""
+        self.store, self.demo, self.command = store or Store(), demo, command
         self.job, self.desk, self.printer = SearchJob(self.store), assistant.Desk(self.store), prepare.Printer(self.store)
+        self.agent = agent.Agent(self)
+        self.judging, self.judge, self.stale = threading.Lock(), None, False
         self.sites = json.loads(read_text(paths.CONFIG / "sites.json", "{}")).get("sites") or []
         self.cache = ("", None)
         self.stop = None  # ends the server, set by serve()
@@ -120,7 +122,7 @@ class App:
                     "requests": safe(s.requests, []), "state": safe(s.state, {}), "cvs": safe(s.cvs, []), "cv_sources": s.cv_sources(), "apps": apps, "session": prepare.session(apps, {k for k, m in from_match.items() if m.get("state") == "gone"}), "problems": problems, "stamp": stamp,
                     "rights": {k: places.rights(profile, k) for k in (profile.get("search") or {}).get("regions") or {} if k not in ("Remote", "Other")}, "sources": safe(lambda: self.sources(profile), {})}
             self.cache = (stamp, data)
-        return dict(base, setup=False, assistant=models.describe(s, self.cache[1]["profile"]), desk=self.desk.view(), **self.cache[1])
+        return dict(base, setup=False, assistant=models.describe(s, self.cache[1]["profile"]), desk=self.desk.view(), agent=self.agent.view(), **self.cache[1])
 
     def sources(self, profile):
         """Every place the search looks at: whether it is on, what it brought last time and what went wrong."""
@@ -181,12 +183,36 @@ class App:
 
     def do_profile(self, b):
         before = self.store.profile()
-        after = self.store.save_profile(b.get("changes") or {})
+        return self._judge(before, self.store.save_profile(b.get("changes") or {}))
+
+    def put_profile(self, parts):
+        """Undoes a change of the profile."""
+        before = self.store.profile()
+        return self._judge(before, self.store.put_profile(parts))
+
+    def _judge(self, before, after):
         rules = lambda p: [p.get(k) for k in ("studies", "available", "languages", "work", "skills")] + [(p.get("person") or {}).get(k) for k in ("country", "citizenship")] + \
                           [(p.get("search") or {}).get(k) for k in ("season", "paid_only", "positions", "regions")]
         if rules(before) != rules(after):  # whether you can apply depends on these, so look at the saved postings again
-            threading.Thread(target=search.refresh, args=(self.store, after, True), daemon=True).start()
+            with self.judging:
+                self.stale = True
+                if not self.judge:
+                    self.judge = threading.Thread(target=self._look_again, daemon=True)
+                    self.judge.start()
         return after
+
+    def _look_again(self):
+        """Judges the saved postings with the profile as it is now. One after the other, so that an older profile never has the last word."""
+        while True:
+            with self.judging:
+                if not self.stale:
+                    self.judge = None
+                    return
+                self.stale = False
+            try:
+                search.refresh(self.store, self.store.profile(), True)
+            except (OSError, StoreError):
+                pass  # a file is broken or in use: the page says so, and the next search judges them again
 
     def do_answers(self, b):
         return {"answers": self.store.save_answers(b.get("answers") or [])}
@@ -422,6 +448,23 @@ class App:
             self._saved(a)
         return a
 
+    # ------------------------------------------------------------ the chat
+    def do_chat(self, b):
+        """You wrote something to the agent, or pressed one of its ready-made orders."""
+        return self.agent.say(b.get("text"), b.get("at"), b.get("ready") or "")
+
+    def do_chat_stop(self, b):
+        return self.agent.halt()
+
+    def do_chat_again(self, b):
+        return self.agent.again()
+
+    def do_chat_undo(self, b):
+        return self.agent.undo(b.get("id") or "")
+
+    def do_chat_clear(self, b):
+        return self.agent.clear()
+
     # ------------------------------------------------------------ the assistant
     def connected(self):
         return not self.demo and bool(models.chosen(self.store.profile())["provider"])
@@ -593,6 +636,7 @@ class App:
     def do_quit(self, b):
         """A newer version of the app was started and takes over."""
         self.job.stop_event.set()
+        self.agent.stop.set()
         if self.stop:
             threading.Timer(0.2, self.stop).start()
         return {"stopping": bool(self.stop)}
@@ -683,7 +727,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(self.app.everything())
         if path == "/api/stamp":
             s = self.app.store
-            return self._send({"stamp": s.stamp() + today() if s.exists() else "setup", "search": self.app.job.status, "desk": self.app.desk.view()})
+            return self._send({"stamp": s.stamp() + today() if s.exists() else "setup", "search": self.app.job.status, "desk": self.app.desk.view(), "agent": self.app.agent.view()})
         if path == "/api/app":
             return self._send(self.app.one(query.get("id")))
         if path == "/api/mail":
@@ -692,6 +736,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._send(skills.report(self.app.store))
         if path == "/api/practice":
             return self._send(practice.view(self.app.store))
+        if path == "/api/chat":
+            return self._send(self.app.agent.talk())
         if path == "/api/draft":
             return self._send(people.draft(self.app.store, query.get("person"), query.get("kind") or ""))
         if path == "/api/results":
@@ -862,6 +908,7 @@ def serve(store=None, port=PORT, browser=True, demo=False):
             app.printer.soon(app_id, 0)
     else:
         app.desk.recover()
+        app.agent.recover()
         store.set_state(utc_offset=utc_offset())
         threading.Thread(target=daily, args=(app,), daemon=True).start()
     if browser:

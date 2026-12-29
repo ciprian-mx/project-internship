@@ -31,6 +31,25 @@ class CommandLine(WithStore):
             self.assertEqual(cli.main(list(argv)), 0)
         return out.getvalue()
 
+    def test_what_the_agent_can_do(self):
+        self.store.add_matches({"m1": {"company": "Acme", "title": "ML Intern", "location": "Berlin, Germany", "region": "EU", "state": "new", "found": "2027-01-01", "kind": "job", "fit": {}}})
+        self.run_app("new", "company=Birch")
+        self.run_app("new", "company=Cedar", "role=Intern")
+        self.assertIn("remove {filter}: Takes postings out of the list", self.run_app("do"))
+        got = self.run_app("do", "remove", "list=both", "details=false")
+        self.assertIn("1 posting set aside. They are: Acme, ML Intern.", got)
+        self.assertIn("1 application moved to the trash. They are: Birch.", got)
+        change_id = got.rsplit("python -m app do undo id=", 1)[1].strip()
+        self.assertIn("Taken back: 1 application moved to the trash.", self.run_app("do", "undo"))
+        self.assertIn("Taken back: 1 posting set aside.", self.run_app("do", "undo"))
+        self.run_app("do", "change", "company=Cedar", "set.stage=applied", "set.applied=2027-01-10")
+        self.assertEqual((self.store.app("cedar-intern")["applied"], json.loads(self.run_app("do", "look", "list=applications", "stage=applied", "--json"))[0]["n"]), ("2027-01-10", 1))
+        with contextlib.redirect_stdout(io.StringIO()) as out, mock.patch.object(cli, "Store", return_value=self.store):
+            self.assertEqual((cli.main(["do", "fly"]), "There is no tool called fly" in out.getvalue()), (1, True))
+        # the chat of the app shows all of this, and what was taken back
+        self.assertEqual([[(s["text"], bool(s.get("undone"))) for s in m["did"]] for m in self.store.read("chat.json", [])], [[("1 posting set aside", True), ("1 application moved to the trash", True)], [("Cedar: stage Applied, applied 10 January 2027", False)]])
+        self.assertTrue(change_id.startswith("u-"))
+
     def test_the_words_that_other_programs_rely_on(self):
         self.run_app("new", "company=Acme", "role=Intern", "status=applied", "applied=2027-01-10")
         self.run_app("update", "acme-intern", "status=oa", "due=2099-01-01", "next=Online test", "--log", "Invitation came")

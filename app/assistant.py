@@ -678,7 +678,7 @@ class Desk:
         late = [r for r in self.store.requests() if r["status"] == "open" and r.get("problem") and 0 < (r.get("again") or 0) <= time.time()]
         for r in late:
             self.store.mark_request(r["id"], problem="", again=0)
-        if time.time() >= self.again if self.again else late and not self.paused:
+        if time.time() >= self.again if self.again else (late or self._next()) and not self.paused:  # a command can have added something
             self.begin()
 
     def begin(self):

@@ -20,6 +20,9 @@
     python -m app match ID --save     turn a posting into an application (or --dismiss)
     python -m app read ID FILE        check a posting from its text, for sites that the app cannot read
     python -m app answer REQUEST "What was done"  (--result FILE for a longer text to read)
+    python -m app do                  what the agent in the chat of the app can do, with the filter that picks from a list
+    python -m app do TOOL key=value ...  one of these things, for example: do remove list=both details=false, or: do change company=Acme set.stage=applied
+    python -m app do undo             take the last of them back
     python -m app skills              what good postings ask for and you do not show yet, with a project
     python -m app practice [ID] [FILE]  the plan and the questions for an assessment or an interview; FILE adds questions (--feedback: says something about your answers)
     python -m app mail FILE           what an email says and which application it is about (- reads what you pipe in)
@@ -38,7 +41,7 @@
     python -m app routine             search, pick and prepare, do the requests, save a backup, say what is new: for a daily task
     python -m app guard               check that nothing personal would be published
 
-Add --json to status, requests, list, show, matches and results for output that is easy to parse.
+Add --json to status, requests, list, show, matches, do and results for output that is easy to parse.
 """
 import argparse
 import datetime as dt
@@ -336,6 +339,10 @@ def main(argv=None):
     c.add_argument("rest", nargs="*", help="a file with questions (Q: and A: lines), or kind=, due=, done= or open= with the name of a step")
     c.add_argument("--feedback", action="store_true", help="the file says something about the answers that are there (Q1: and A1: lines)")
     c.add_argument("--json", action="store_true")
+    c = sub.add_parser("do")
+    c.add_argument("tool", nargs="?", default="")
+    c.add_argument("fields", nargs="*")
+    c.add_argument("--json", action="store_true")
     c = sub.add_parser("mail")
     c.add_argument("file")
     c.add_argument("fields", nargs="*")
@@ -437,6 +444,24 @@ def main(argv=None):
             print("\n".join("%s: %s, %d of %d steps done  [%s]" % (c, p["name"], p["done"], p["all"], i) for c, p, i in now if p) or "No assessment or interview at the moment.")
             print()
         print(json.dumps(v, ensure_ascii=False, indent=1) if o.json else practice.as_text(v, a))
+    elif o.command == "do":
+        from . import tools
+        from .server import App
+        if not o.tool:
+            print("%s\n\nThe filter picks from a list. Everything that you give has to be true at the same time:\n%s\n\nWrite several values with ; in between, and a value inside set, places, fields or words as set.due=2027-01-31." % (tools.help_text(), tools.FILTER_HELP))
+            return 0
+        call = {"tool": o.tool}
+        for k, v in fields(o.fields).items():
+            outer, dot, inner = k.partition(".")
+            call.setdefault(outer, {}).update({inner: v}) if dot else call.update({k: v})
+        app = App(store, command=True)
+        got = tools.Tools(app).run(call)
+        app.agent.note("This was done outside the app: by an assistant in its folder, or by you at the command line.", got)
+        if o.json:
+            print(json.dumps(got, ensure_ascii=False, indent=1))
+        for r in got if not o.json else []:
+            print(r["text"] + ("\nTo undo it: python -m app do undo id=%s" % r["slip"]["id"] if (r["slip"] or {}).get("undo") else ""))
+        return 0 if all(r["ok"] for r in got) else 1
     elif o.command == "skills":
         from . import skills
         r = skills.report(store)

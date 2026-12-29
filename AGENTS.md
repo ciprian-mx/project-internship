@@ -15,6 +15,7 @@ python -m app prepare ID        read the posting and the form, fill in what the 
 python -m app matches           new postings, the best fit first
 python -m app practice ID       the plan and the questions for an assessment or an interview
 python -m app people            whom the person wrote to or could write to
+python -m app do                sort out, prepare or change many at once, and take it back
 python -m app --help            every command
 ```
 
@@ -77,6 +78,22 @@ Languages: Python, SQL
 
 **fill: the form, together.** Only when the person is there and asked for it. Open the form in the browser and fill in the answers and what the copy sheet has (`show ID --json`, under `application` and `sheet`). Leave sign-in, files and consent boxes to them, and stop before the last button. The files to drag in are behind "Open the folder" on the page of the application. After they have sent it: `python -m app update ID status=applied`. The person can also do this without you: the bookmark of the app fills in the open form and attaches the files.
 
+## When the person tells you what to do with their lists
+
+"Remove everything without details" or "prepare what was posted in the past week" is one command. `python -m app do` prints every tool and the filter that picks from the lists:
+
+```
+python -m app do look list=postings posted_days=7
+python -m app do remove list=both details=false
+python -m app do prepare list=postings posted_days=7 limit=5
+python -m app do change company=Acme set.stage=applied
+python -m app do undo
+```
+
+`postings` is what the search found, `applications` is what the person saved or sent. People call both of them postings, so think which one is meant. If you are not sure what a filter takes, use `look` with the same filter first: it changes nothing. Do what the person asked for and nothing more, and tell them the numbers that the command prints. Every change stands in the chat of the app with an "Undo". `prepare` only leaves requests: when no model is connected, do them yourself, as described above.
+
+The person can say the same in the app, under "Tell the agent".
+
 ## Every day
 
 `python -m app routine --minutes 2` searches, picks as many new postings to prepare as the person has set (`auto.daily` in the profile), lets a connected model do the requests, saves a backup and prints what is new and what is due. Do the requests that are open after that yourself. Without `--minutes` it stops after 15 minutes. A search with a time limit goes on next time where it stopped.
@@ -97,6 +114,8 @@ private/applications/ID/practice.json    plan, answers and links for an assessme
 private/people.json                      people, drafts and what was sent
 private/upload/                          copies of the files for the form that the person fills in now; the app keeps it right, so change the originals
 private/tasks.json, private/ideas.json   to-do list and tips
+private/chat.json                        what the person and the agent in the app said to each other
+private/trash/undo/                      how to take back what python -m app do and the agent changed
 private/claude/requests.json             requests, whoever does them
 private/keys.json                        keys of connected models: not for you
 ```
@@ -124,6 +143,7 @@ Python standard library only, 3.8 or newer, no build step.
 | `app/people.py` | people, messages and reminders |
 | `app/results.py`, `app/skills.py` | compare what got further; count the skills that good postings ask for |
 | `app/assistant.py`, `app/models.py` | write the question for a model, check and save its answer, and connect models |
+| `app/agent.py`, `app/tools.py` | the chat: asks the model what to do, and does it. Every change can be taken back, and nothing is ever sent |
 | `app/documents.py` | letters and CVs as PDF, file names, the copy sheet, the calendar |
 | `app/folder.py` | the folder to upload from: the files of one application, always in the same place |
 | `app/store.py` | reads and writes the data |

@@ -2,6 +2,7 @@
 import shutil
 import tempfile
 import unittest
+from unittest import mock
 
 from app.store import Store
 
@@ -17,5 +18,8 @@ class WithStore(unittest.TestCase):
     def setUp(self):
         self.root = tempfile.mkdtemp(prefix="internship-test-")
         self.addCleanup(shutil.rmtree, self.root, True)
+        patch = mock.patch("os.fsync")  # a test need not wait for the disk
+        patch.start()
+        self.addCleanup(patch.stop)
         self.store = Store(self.root)
         self.store.create(PROFILE)

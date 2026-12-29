@@ -11,6 +11,7 @@ import * as mail from "./mail.js";
 import * as profile from "./profile.js";
 import * as settings from "./settings.js";
 import * as assistant from "./assistant.js";
+import * as chat from "./chat.js";
 import * as setup from "./setup.js";
 import { takeQuestions } from "./form.js";
 import { jumpTo, newApplication, progress } from "./parts.js";
@@ -32,7 +33,7 @@ function nav() {
   const [now] = route(), d = S.d;
   const n = { find: Object.values(d.matches).filter((m) => m.state === "new" && m.fit && ["open", "check"].includes(m.fit.verdict)).length, applications: d.apps.filter((a) => a.status === "wish").length, people: people.toWrite().length };
   const item = (key, text, what) => h("a", { href: `#/${key}`, "aria-current": key === now || (key === "applications" && ["app", "mail"].includes(now)) ? "page" : null }, text, n[key] > 0 && h("b", { title: what }, n[key]));
-  fill(rail, h("a.brand", { href: "#/today" }, h("img", { src: "/icon.svg", alt: "", width: 26, height: 26 }), "Internships"),
+  fill(rail, h("a.brand", { href: "#/today" }, h("img", { src: "/icon.svg", alt: "", width: 26, height: 26 }), "Internships"), chat.launcher(),
     h("div.pages", item("today", "Today"), item("find", "Find", "new postings"), item("applications", "Applications", "to apply"), item("people", "People", "to write"), item("improve", "Improve"), item("profile", "Profile"), item("settings", "Settings")),
     h("div.foot", session.rail(), progress("rail"), assistant.status(), h("button.btn.jump", { type: "button", onclick: jumpTo }, "Jump to", h("kbd", "Ctrl K"))));
 }
@@ -62,7 +63,7 @@ function draw(force) {
     return page.isConnected ? undefined : fill(app, h("main.wide", { id: "view" }, notice, page));
   }
   added();
-  if (!rail.isConnected) fill(app, rail, h("div.page", notice, view));
+  if (!rail.isConnected) fill(app, rail, h("div.page", notice, view), chat.pad), chat.start();
   nav(), warn();
   const [name, args] = route(), key = location.hash;
   if (name !== "session") session.leave();
@@ -87,7 +88,7 @@ function draw(force) {
   shown = key;
 }
 
-onData(() => (draw(), S.d.setup || assistant.news()));
+onData(() => (draw(), S.d.setup || (assistant.news(), chat.sync())));
 window.addEventListener("hashchange", () => S.d && draw(true));
 window.addEventListener("redraw", () => draw(true));
 view.addEventListener("focusout", () => setTimeout(() => stale && !typing() && draw(), 150));
@@ -105,6 +106,7 @@ document.addEventListener("paste", (e) => {
 document.addEventListener("keydown", (e) => {
   if (!S.d || S.d.setup || setup.running()) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") return e.preventDefault(), jumpTo();
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "i" && rail.isConnected && !document.querySelector("dialog[open]")) return e.preventDefault(), chat.toggle();
   if (e.ctrlKey || e.metaKey || e.altKey || e.target.matches("input, textarea, select") || document.querySelector("dialog[open]")) return;
   const v = VIEWS[route()[0]];
   if (v.key) v.key(e);
@@ -119,6 +121,10 @@ function working() {
   if (["assistant", "today", "applications", "people", "improve"].includes(route()[0]) && !typing()) draw();
 }
 
+let next;
+const look = (ms) => (clearTimeout(next), (next = setTimeout(watch, ms)));
+window.addEventListener("look", () => look(250)); // the chat has news in a moment
+
 /** Looks every few seconds whether a file changed, for example because an assistant wrote a letter. */
 async function watch() {
   try {
@@ -128,6 +134,7 @@ async function watch() {
     const was = S.d.search, desk = JSON.stringify(S.d.desk);
     S.d.search = r.search;
     if (S.d.desk && r.desk) S.d.desk = r.desk;
+    if (r.agent) S.d.agent = r.agent;
     if (was.running && !r.search.running) {
       await load();
       const s = (S.d.state.searches || [])[0];
@@ -141,11 +148,12 @@ async function watch() {
       if (line) line.replaceWith(find.reading());
     }
     if (desk !== JSON.stringify(S.d.desk)) working();
+    if (!S.d.setup && r.agent) chat.sync();
   } catch (e) {
     if (e.offline && S.online) (S.online = false), S.d && warn();
   } finally {
-    setTimeout(watch, document.hidden ? 8000 : S.d && (S.d.search.running || (S.d.desk || {}).steps) ? 1000 : 2500);
+    look(document.hidden ? 8000 : chat.busy() ? 700 : S.d && (S.d.search.running || (S.d.desk || {}).steps) ? 1000 : 2500);
   }
 }
 
-load().catch((e) => fill(app, h("p.loading", e.message))).finally(() => setTimeout(watch, 1500));
+load().catch((e) => fill(app, h("p.loading", e.message))).finally(() => look(1500));

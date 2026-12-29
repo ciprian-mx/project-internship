@@ -409,16 +409,19 @@ def refresh(store, profile, everything=False):
     if changes:
         store.update_matches(changes, while_in=("new", "closed"))
     for app_id in store.app_ids():
-        a = store.app(app_id)
-        if _own_link(a.get("url")):
-            store.update_app(app_id, {"url": _own_link(a["url"])}, quiet=True)
-        f, text = a.get("fit") or {}, store.posting(app_id)
-        if text and not readable(text):
-            store.trash_file(store.app_dir(app_id), "posting.txt")
-            store.update_app(app_id, {} if f.get("mine") else {"fit": {}}, quiet=True)
-        elif text and "needs" not in f:
-            new = score.read(text, profile, places.where(a), a.get("role") or "", a["company"])
-            store.update_app(app_id, {"fit": dict(new, **f)}, quiet=True)  # a verdict that is there stays: it may be yours or your assistant's
+        try:
+            a = store.app(app_id)
+            if _own_link(a.get("url")):
+                store.update_app(app_id, {"url": _own_link(a["url"])}, quiet=True)
+            f, text = a.get("fit") or {}, store.posting(app_id)
+            if text and not readable(text):
+                store.trash_file(store.app_dir(app_id), "posting.txt")
+                store.update_app(app_id, {} if f.get("mine") else {"fit": {}}, quiet=True)
+            elif text and "needs" not in f:
+                new = score.read(text, profile, places.where(a), a.get("role") or "", a["company"])
+                store.update_app(app_id, {"fit": dict(new, **f)}, quiet=True)  # a verdict that is there stays: it may be yours or your assistant's
+        except StoreError:  # it was removed in the meantime
+            continue
     return len(changes)
 
 

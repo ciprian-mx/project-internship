@@ -161,7 +161,7 @@ main { padding: 30px 34px 90px 26px; max-width: 1360px; }
 .grade.weak { border-color: var(--line); color: var(--soft); }
 .grade.guess { background: none; color: var(--soft); border: 1.5px dashed var(--soft); }
 .grade.big { min-width: 66px; height: 52px; font-size: 28px; }
-.fit { max-width: 760px; }
+.fit { max-width: 760px; container-type: inline-size; }
 .fit > * + * { margin-top: 9px; }
 .meters { display: grid; gap: 7px; }
 .meters > div { display: grid; grid-template-columns: 104px 110px 62px minmax(0, 1fr); gap: 4px 12px; align-items: center; }
@@ -169,6 +169,10 @@ main { padding: 30px 34px 90px 26px; max-width: 1360px; }
 .meters dd { margin: 0; }
 .meters .bar i { background: var(--ink); }
 .meters .points { font-size: 14px; font-variant-numeric: tabular-nums; }
+@container (max-width: 500px) {
+  .meters > div { grid-template-columns: 104px minmax(60px, 1fr) 62px; }
+  .meters .soft { grid-column: 1 / -1; }
+}
 
 /* ---------------------------------------------------------------- today */
 .today .head h1 { max-width: 22ch; font-size: 42px; }
@@ -643,6 +647,57 @@ body.floating { background: var(--paper); height: 100vh; display: flex; flex-dir
 .setup .leaf > .row.end p { margin-right: auto; }
 .setup .tabs .ok span::before { content: "✓\2002"; color: var(--sent); opacity: 1; }
 
+/* ---------------------------------------------------------------- the agent: a pad at the right edge. What you say is written on carbon paper, and what it changed lies below as a slip with the way back */
+.tell { display: flex; justify-content: space-between; align-items: center; gap: 8px; min-height: 40px; padding: 8px 12px; border: 1px solid var(--carbon-line); border-radius: 4px; background: var(--paper); color: var(--carbon); font-weight: 600; text-align: left; cursor: pointer; }
+.tell:hover { border-color: var(--carbon); }
+.tell .busy { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.chat { position: fixed; inset: 0 0 0 auto; z-index: 10; width: min(412px, 100vw); display: flex; flex-direction: column; background: var(--paper); box-shadow: 0 0 60px -12px rgb(10 16 26 / .45); }
+.chat:focus { outline: none; }
+.chat > * + * { margin-top: 0; }
+.chat > header { display: flex; align-items: center; gap: 10px; padding: 18px 12px 12px 22px; }
+.chat > header .soft { margin-right: auto; }
+.talk { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 22px 20px; display: flex; flex-direction: column; gap: 16px; overscroll-behavior: contain; }
+.talk:focus-visible { outline-offset: -3px; }
+.you { align-self: flex-end; max-width: 88%; padding: 9px 13px 10px; border-radius: 4px; background: var(--carbon-tint); white-space: pre-wrap; }
+.you:has(> details[open]) > span { display: none; }
+.it { display: grid; gap: 10px; }
+.it:empty { display: none; }
+.it .why li { margin: 0; }
+.did { display: grid; gap: 7px; padding: 11px 14px 12px; border-left: 4px solid var(--carbon); border-radius: 0 3px 3px 0; background: var(--hover); }
+.did > small { margin-top: -6px; }
+.did .names li { font-size: 14px; line-height: 1.45; }
+.did .names li + li { margin-top: 2px; }
+.did .row { gap: 6px 18px; font-weight: 580; }
+.did.undone { border-left-color: var(--line); }
+.did.undone > b, .did.undone .names { color: var(--soft); text-decoration: line-through; text-decoration-thickness: 1px; }
+.hits li { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 12px; align-items: center; border-top: 1px solid var(--line); }
+.hits a { display: block; padding: 8px 0 9px; color: inherit; text-decoration: none; }
+.hits a:hover b { text-decoration: underline; }
+.hits b, .hits a > span, .hits small { display: block; }
+.hello { display: grid; gap: 14px; }
+.hello .orders { margin: 4px 0 6px; }
+.examples li { padding: 3px 0; }
+.examples button { text-align: left; }
+.orders li + li { margin-top: 6px; }
+.orders li button { display: block; width: 100%; padding: 9px 13px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); text-align: left; cursor: pointer; }
+.orders li button:hover { border-color: var(--carbon); }
+.orders li b { color: var(--carbon); font-weight: 600; }
+.orders li small { display: block; }
+.chat > footer { display: grid; gap: 10px; padding: 12px 22px 18px; border-top: 1px solid var(--line); }
+.chat > footer textarea { resize: none; max-height: 190px; line-height: 1.45; }
+.chat > footer .btn { min-width: 74px; justify-content: center; }
+.chat > footer .with { grid-template-columns: minmax(0, 1fr) max-content; }
+.step:empty { display: none; }
+@media (min-width: 1480px) {
+  #app.talking { grid-template-columns: 206px minmax(0, 1fr) 396px; }
+  .talking .tabs > * { padding: 9px 15px 11px; }
+  .talking > .chat { position: sticky; top: 0; height: 100vh; width: auto; box-shadow: none; border-left: 1px solid var(--line); }
+}
+@media (min-width: 1480px) and (max-width: 1620px) {
+  .talking .packet .tabs:has(> :nth-child(5)) > * { padding: 9px 6px 12px 9px; }
+  .talking .packet .tabs:has(> :nth-child(5)) b { font-size: 13px; }
+}
+
 /* ---------------------------------------------------------------- dialogs and messages */
 dialog { border: 0; border-radius: 6px; padding: 0; width: min(580px, calc(100vw - 28px)); max-height: calc(100vh - 40px); background: var(--paper); color: var(--ink); box-shadow: 0 24px 80px -20px rgb(10 16 26 / .6); }
 dialog.broad { width: min(880px, calc(100vw - 28px)); }
@@ -677,9 +732,12 @@ dialog .criteria h2 { font-size: 17px; }
   .brand { font-size: 0; gap: 0; padding: 0; }
   .pages { display: flex; overflow-x: auto; scrollbar-width: none; }
   .pages a { white-space: nowrap; gap: 8px; padding: 7px 11px; font-size: 15px; }
-  .foot { margin: 0 0 0 auto; display: flex; align-items: center; flex: none; white-space: nowrap; }
+  .foot { order: 2; margin: 0 0 0 auto; display: flex; align-items: center; flex: none; white-space: nowrap; }
   .status b { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
   .foot .progress, .foot kbd, .foot .status span { display: none; }
+  .tell { order: 1; min-height: 0; padding: 6px 12px; white-space: nowrap; }
+  .tell kbd { display: none; }
+  .tell .busy { max-width: 120px; }
   .running { padding: 7px 11px; }
   .running span { display: none; }
   .status { padding: 7px 4px; }
@@ -690,8 +748,6 @@ dialog .criteria h2 { font-size: 17px; }
   .slip { grid-template-columns: minmax(0, 1fr); }
   .work.columns { grid-template-columns: minmax(0, 1fr); }
   .today .head > div:first-child { flex-basis: 100%; }
-  .meters > div { grid-template-columns: 104px minmax(60px, 1fr) 62px; }
-  .meters .soft { grid-column: 1 / -1; }
   .split .results, .split .detail { max-height: calc(100vh - 120px); overflow-y: auto; }
 }
 @media (max-width: 860px) {

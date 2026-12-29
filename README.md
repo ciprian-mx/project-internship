@@ -1,6 +1,6 @@
 # Internship CRM
 
-A small app that finds internships, checks whether you can really apply, and prepares the whole application: the letter as a PDF, the right CV and an answer to every question of the form. You read it, change what you like and send it. Then it helps you get ready for the test and the interview.
+A small app that finds internships, checks whether you can really apply, and prepares the whole application: the letter as a PDF, the right CV and an answer to every question of the form. You read it, change what you like and send it. Then it helps you get ready for the test and the interview. You can also simply tell it what to do.
 
 It is made for students in any field, from software to architecture to law. It runs on your own computer. There is no account and no server, and nothing to install besides Python. Your data stays in one folder that Git never publishes.
 
@@ -30,6 +30,24 @@ To look around first, run `python -m app --demo`. It opens the app with made-up 
 **Scores how well it fits you, from 0 to 100.** The number has four parts, and the app shows each one: the kind of work (30), your skills against what the posting asks for (30), whether you can apply (25) and the place (15). You also see which skills you have and which are missing.
 
 ![The Find page: postings sorted by fit, with the parts of the score](docs/images/find.png)
+
+### Does what you tell it
+
+"Tell the agent" is at the top of every page, and Ctrl+I opens it too. Say in your own words and your own language what you want done, and it does it:
+
+- "Remove all postings that have no details, only the name."
+- "Prepare the internships that were posted in the past week."
+- "Never show me anything from Acme again."
+- "I sent the one for Quay Robotics yesterday."
+- "Which of the new ones in Germany can I do without German?"
+
+You can also paste an email from a company, or the text of a posting that the app could not open. It goes where it belongs.
+
+![The agent next to the Find page: two orders, what each one changed, and a way to undo it](docs/images/agent.png)
+
+It does not ask for permission first, because you can undo everything: under each answer you see what has changed, with the names. A question gets an answer and changes nothing. It never sends anything, and what it removes goes to "Set aside" or to the trash.
+
+The agent understands you through a connected [assistant](#connect-an-assistant). Without one you still have the ready-made orders for removing and looking.
 
 ### Prepares the whole application
 
@@ -101,7 +119,7 @@ You can set:
 
 ## Connect an assistant
 
-The app works without any AI. With an assistant it writes letters and messages, adapts your CV, answers the questions of a form, gives a second opinion on a posting and helps you practise. Choose one of these under Settings, Assistant:
+The app works without any AI. With an assistant it does what you say in the chat, writes letters and messages, adapts your CV, answers the questions of a form, gives a second opinion on a posting and helps you practise. Choose one of these under Settings, Assistant:
 
 | What you have | How it works |
 | --- | --- |
@@ -113,17 +131,17 @@ The app works without any AI. With an assistant it writes letters and messages, 
 
 Then press "Leave it to ChatGPT", or whatever yours is called, on any application. In the same place you choose how much goes by itself: prepare every posting that you save, adapt the CV to each one, and pick a few new postings every day and prepare them.
 
-Before a question goes to a model, the app takes out your name, address, phone number, email, birthday and links. "See what it is asked" shows the exact text. When a draft has a number or a name that is in none of your documents, the app asks you to check it. [More about assistants](docs/assistants.md)
+Before a question goes to a model, the app takes out your name, address, phone number, email, birthday and links. "See what it is asked" shows the exact text. A letter needs only the posting, your CV and your answers. The agent in the chat also gets to see your lists of postings and applications, your notes and your to-do list. When a draft has a number or a name that is in none of your documents, the app asks you to check it. [More about assistants](docs/assistants.md)
 
 ## When a posting stays "Not read yet"
 
 The app opens postings by itself while it is open. Each site has its own queue, because some allow only a few requests at a time. When a site asks for a pause, the app waits and tries again later.
 
-Some sites refuse programs. Workday, which many large employers use, often does so after a few postings. The app does not try to get around that. There are two other ways to the same check and the same score: open the posting, copy its text and paste it into the app, or let an assistant that has a browser on your computer read them.
+Some sites refuse programs. Workday, which many large employers use, often does so after a few postings. The app does not try to get around that. There are two other ways to the same check and the same score: open the posting, copy its text and paste it into the app, on its page or into the chat, or let an assistant that has a browser on your computer read them.
 
 ## Your data
 
-Everything personal is in the folder `private/`: your profile, letters, CVs, applications, people, answers and the internships it found. These things keep it out of a public repository:
+Everything personal is in the folder `private/`: your profile, letters, CVs, applications, people, answers, the internships it found and your chat with the agent. These things keep it out of a public repository:
 
 - `.gitignore` ignores everything except the named parts of this project, and on top of that every document, spreadsheet, mail, key and database file.
 - A check before each commit compares the files with your own details: name, email addresses, phone, links, people you wrote to, model keys and passages from your letters. The app switches it on at its first start.
@@ -142,6 +160,8 @@ python -m app status          what is due and what is new
 python -m app matches         new postings, the best fit first
 python -m app show ID         everything about one application, and what is left to do
 python -m app practice ID     the plan and the questions for an assessment or an interview
+python -m app do              what the agent can do, as commands, for example:
+                              python -m app do remove list=both details=false
 python -m app mail FILE       what an email from a company says (--save notes it)
 python -m app results         what works for you
 python -m app skills          what good postings ask for and you do not show yet

@@ -4,12 +4,13 @@ private/
   profile.json            who you are, when you are free, what to search for
   answers.json            answers to common questions, ready to copy
   tasks.json, matches.json, ideas.json, people.json, practice.json, seen.json, state.json
+  chat.json               what you and the agent said to each other (app/agent.py)
   cvs/                    your CV versions (PDF, with their sources if you like)
   applications/<id>/      application.json, letter.md, posting.txt, practice.json and the files to upload
   claude/requests.json    what you asked your assistant to do from the app
   keys.json               the key of a model that you connected; never in backups and never shown again
   upload/                 copies of the files for the form that you fill in now (app/folder.py)
-  trash/, backups/        nothing is deleted for good
+  trash/, backups/        nothing is deleted for good; trash/undo says how to take back what the agent did
 
 Files are read from disk every time, so a change made by an assistant or in an editor shows up in the
 app by itself. A file with broken JSON is reported and never overwritten.
@@ -43,6 +44,7 @@ OWN_CV = "own"  # the application has its own CV file instead of one from the li
 OWN_FILE = "own_cv.pdf"  # that file; what you upload is a copy of it under a neutral name
 OWN_TEXT = "own_cv.md"  # its text, when the app made the PDF
 KEYS = "keys.json"
+CHAT = "chat.json"
 PRACTICE = "practice.json"  # answers and plans for assessments and interviews, for one application or for all
 INSIDE = ("application.json", "letter.md", PRACTICE)  # files of an application that the app writes and does not list
 UPLOAD = "upload"
@@ -114,6 +116,12 @@ class Store:
                     box[keys[-1]] = {k: v for k, v in box[keys[-1]].items() if v is not None}
             write_json(self.path("profile.json"), p)
             return p
+
+    def put_profile(self, parts):
+        """Whole parts of the profile, as they are given. To undo a change, because save_profile() only ever adds."""
+        with self.lock:
+            write_json(self.path("profile.json"), dict(self.profile(), **parts))
+            return self.profile()
 
     def answers(self):
         return self.read("answers.json", [])
@@ -635,7 +643,7 @@ class Store:
         for base, dirs, names in os.walk(self.root):
             dirs[:] = [d for d in dirs if base != str(self.root) or d not in APART]
             for n in names:
-                if n.endswith((".tmp", ".part")) or n == KEYS:
+                if n.endswith((".tmp", ".part")) or n in (KEYS, CHAT):  # the page asks for the conversation by itself
                     continue
                 try:
                     st = os.stat(os.path.join(base, n))

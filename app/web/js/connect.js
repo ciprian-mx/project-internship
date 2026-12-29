@@ -140,7 +140,7 @@ function connectedView(a, p) {
     C.at ? join(C.at) : [C.problem && h("p.bad", { role: "alert" }, C.problem), C.test && h("p.good", C.test),
       h("div.row", button(C.busy ? "Asking" : "Test it", test, "", { disabled: C.busy }), button("Use another one", () => ((C.change = true), redraw())), button("Disconnect", async () => { if (await act("assistant_off")) (C.models = null), toast(`${a.name} is disconnected${a.key ? " and its key is deleted" : ""}.`); }))]),
   byItself(),
-  h("section", h("h2", "What it gets to see"), h("p", "Only what a task needs: the posting, the text of your CV, your answers and what you write. Your name, address, phone number, email, birthday and links are taken out first."),
+  h("section", h("h2", "What it gets to see"), h("p", "Only what a task needs: the posting, the text of your CV, your answers and what you write. In the chat with the agent also your lists of postings and applications, with your notes, and your to-do list. Your name, address, phone number, email, birthday and links are taken out first."),
     h("p", `It gets that when you leave something to it, and for the things that you switched on above. `, p.how === "local" ? "This model runs on your computer, so nothing leaves it at all." : `${a.name} receives it under its own terms.`)));
 }
 

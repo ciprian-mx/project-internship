@@ -6,8 +6,10 @@ import { explain } from "./bookmark.js";
 import { connected, who } from "./connect.js";
 import { changeWishes, wishText } from "./wishes.js";
 
-const F = { tab: "open", region: "", kind: "", text: "", more: false, ...JSON.parse(sessionStorage.getItem("find") || "{}") };
+const F = { tab: "open", region: "", kind: "", text: "", more: false, picked: [], about: "", ...JSON.parse(sessionStorage.getItem("find") || "{}") };
+let picked = new Set(F.picked);
 const TABS = [
+  ["picked", "From the agent", (m) => picked.has(m.id)],
   ["open", "You can apply", (m) => m.state === "new" && m.kind !== "research" && m.fit && m.fit.verdict === "open"],
   ["check", "Check first", (m) => m.state === "new" && m.kind !== "research" && m.fit && m.fit.verdict === "check"],
   ["unread", "Not read yet", (m) => m.state === "new" && m.kind !== "research" && (!m.fit || m.fit.verdict === "unread")],
@@ -15,6 +17,7 @@ const TABS = [
   ["closed", "Closed to you", (m) => m.state === "closed" || m.state === "gone"],
   ["dismissed", "Set aside", (m) => m.state === "dismissed"],
 ];
+const FIRST = TABS[1]; // where the page begins
 const HELP = {
   open: "The posting says that students like you can apply.",
   check: "The posting is silent about who can apply, or one point does not fit exactly.",
@@ -27,7 +30,7 @@ const closes = (m) => m.deadline || (m.fit && m.fit.facts && m.fit.facts.Deadlin
 const total = (m) => (m.rated ? m.rated.total : 0);
 const best = (a, b) => total(b) - total(a) || a.company.localeCompare(b.company);
 const ORDER = {
-  fit: best, posted: (a, b) => (b.posted || "").localeCompare(a.posted || "") || best(a, b), found: (a, b) => b.found.localeCompare(a.found) || best(a, b),
+  listed: (a, b) => F.picked.indexOf(a.id) - F.picked.indexOf(b.id), fit: best, posted: (a, b) => (b.posted || "").localeCompare(a.posted || "") || best(a, b), found: (a, b) => b.found.localeCompare(a.found) || best(a, b),
   deadline: (a, b) => (closes(a) || "9999").localeCompare(closes(b) || "9999") || best(a, b), company: (a, b) => a.company.localeCompare(b.company) || best(a, b),
 };
 let current = "", shown = [];
@@ -35,21 +38,27 @@ const open = { text: "", paste: "" }, texts = {}, drafts = {}; // the page is dr
 const redraw = () => window.dispatchEvent(new Event("redraw"));
 
 export const title = () => "Find";
+/** Shows exactly these postings, on a tab of their own. about: what they are. */
+export function show(ids, about) {
+  Object.assign(F, { tab: ids.length ? "picked" : "open", picked: ids, about, text: "", region: "", kind: "" });
+  picked = new Set(ids);
+  current = "";
+}
 
 export function render([id]) {
   const all = Object.entries(S.d.matches).map(([k, m]) => ({ id: k, ...m }));
   const asked = id && all.find((m) => m.id === id);
   if (asked && id !== current) {
     current = id;
-    F.tab = (TABS.find((t) => t[2](asked)) || TABS[0])[0];
+    if (F.tab !== "picked" || !picked.has(id)) F.tab = (TABS.slice(1).find((t) => t[2](asked)) || FIRST)[0];
     F.text = F.region = F.kind = "";
   }
-  if (!all.some(TABS.find((t) => t[0] === F.tab)[2]) && !id) F.tab = (TABS.find((t) => all.some(t[2])) || TABS[0])[0];
+  if (!all.some(TABS.find((t) => t[0] === F.tab)[2]) && !id) F.tab = (TABS.slice(1).find((t) => all.some(t[2])) || FIRST)[0];
   sessionStorage.setItem("find", JSON.stringify(F));
   const inTab = all.filter(TABS.find((t) => t[0] === F.tab)[2]);
   const words = F.text.toLowerCase().split(/\s+/).filter(Boolean);
   shown = inTab.filter((m) => (!F.region || m.region === F.region) && (!F.kind || m.kind === F.kind) && words.every((w) => `${m.company} ${m.title} ${m.location} ${m.tag}`.toLowerCase().includes(w)));
-  const sort = F.tab === "research" ? sorter("programmes", SORTS.slice(1), "deadline", redraw) : sorter("matches", SORTS, "fit", redraw);
+  const sort = F.tab === "picked" ? sorter("picked", [["listed", "As in the chat"], ...SORTS], "listed", redraw) : F.tab === "research" ? sorter("programmes", SORTS.slice(1), "deadline", redraw) : sorter("matches", SORTS, "fit", redraw);
   shown.sort(ORDER[sort.value]);
   if (!shown.some((m) => m.id === current)) current = shown.length ? shown[0].id : "";
   const few = !S.d.search.running && inTab.length && ["open", "check", "unread"].includes(F.tab) && all.filter((m) => m.state === "new" && m.kind !== "research").length < 12;
@@ -67,7 +76,7 @@ export function render([id]) {
           F.tab !== "research" && inTab.some((m) => m.kind === "startup") && select("Kind", [["", "All companies"], ["startup", "Startups"], ["job", "Other companies"]], F.kind, set("kind"))),
         h("ul.results", { "aria-label": "Postings" }, shown.map(row), !shown.length && h("li.empty", inTab.length ? "Nothing fits these filters." : "Nothing here."),
           few && h("li.empty", "Few postings fit what you look for. ", h("button.link", { type: "button", onclick: changeWishes }, "Add a place or a field of work")))),
-      h("article.detail", { "aria-live": "polite" }, F.tab === "unread" ? reading() : HELP[F.tab] && h("p.soft.help", HELP[F.tab]), h("div.one", detail(shown.find((m) => m.id === current))))));
+      h("article.detail", { "aria-live": "polite" }, F.tab === "unread" ? reading() : F.tab === "picked" ? h("p.soft.help", F.about, ". ", h("button.link", { type: "button", onclick: () => (show([], ""), redraw()) }, "Close this list")) : HELP[F.tab] && h("p.soft.help", HELP[F.tab]), h("div.one", detail(shown.find((m) => m.id === current))))));
 }
 
 /** Before the first search is done. */
