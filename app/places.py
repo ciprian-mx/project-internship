@@ -4,6 +4,7 @@ Your list of places (My search, Where) can hold countries ("Germany", "US"), gro
 words that stand in a location ("Berlin", "Bavaria"), "Remote", and "Other" for everything else. The most exact entry
 decides: with EU at "most of all" and France at "never", a job in Lyon is left out.
 """
+import functools
 import re
 
 from .util import fold
@@ -11,7 +12,8 @@ from .util import fold
 # name: (code, other names of the country, cities and regions). Patterns are matched on lower case text without accents.
 COUNTRIES = {
     "Switzerland": ("CH", r"schweiz|suisse|svizzera|swiss", r"zurich|geneva|geneve|genf|lausanne|basel|allschwil|bern|lugano|zug|baar|rotkreuz|winterthur|st\.? gallen|lucerne|luzern|neuchatel|fribourg|tolochenaz|schlieren|ruschlikon"),
-    "Romania": ("RO", r"rumania|roumanie", r"bucharest|bucuresti|cluj(?:-napoca)?|iasi|timisoara|brasov|craiova|sibiu|oradea|constanta|ploiesti|botosani|suceava|galati|targu mures|pitesti"),
+    "Romania": ("RO", r"rumania|roumanie", r"bucharest|bucuresti|cluj(?:-napoca)?|iasi|timisoara|brasov|craiova|sibiu|oradea|constanta|ploiesti|botosani|suceava|galati|t[ai]rgu[- ]mures|pitesti|arad|bacau|baia mare|satu mare|braila|buzau|bistrita|"
+                      r"alba iulia|deva|hunedoara|drobeta|focsani|vaslui|piatra[- ]neamt|tulcea|slatina|targoviste|targu[- ]jiu|resita|zalau|miercurea ciuc|sfantu gheorghe|ramnicu[- ]valcea|slobozia|calarasi|giurgiu|otopeni|voluntari|mioveni"),
     "Germany": ("DE", r"deutschland|allemagne|alemania", r"berlin|munich|munchen|muenchen|hamburg|frankfurt|stuttgart|cologne|koln|dusseldorf|duesseldorf|leipzig|nuremberg|nurnberg|nuernberg|hannover|hanover|bremen|bonn|aachen|heidelberg|tubingen|"
                       r"karlsruhe|dresden|darmstadt|mannheim|walldorf|jena|potsdam|freiburg|ulm|augsburg|dortmund|essen|bochum|munster|bielefeld|ingolstadt|wolfsburg|regensburg|erlangen|kaiserslautern|saarbrucken|leverkusen|ludwigshafen|"
                       r"bavaria|bayern|hessen|sachsen|baden-wurttemberg|nordrhein-westfalen|kiel|rostock|magdeburg|mainz|wiesbaden|garching|gutersloh|friedrichshafen|renningen|reutlingen"),
@@ -164,6 +166,9 @@ def country_of(loc):
     town = re.match(r"^[^,]+,\s*([A-Z]{2})$", loc.strip())
     if named and not (town and town.group(1) in US_STATES and COUNTRIES[named[0]][0] != town.group(1)):  # "Holland, MI" and "Lebanon, PA" are towns
         return named[0]
+    last = re.match(r"^[^,]+,[^,]+,\s*([A-Z]{2})$", loc.strip())
+    if last and last.group(1) in CODES and last.group(1) not in US_STATES:  # "Arad, AR, RO": the country stands last, and AR is not Arkansas
+        return CODES[last.group(1)]
     parts = [x for x in re.split(r"[\s,;/()|\-]+", loc) if x]
     code = next((x for x in parts[1:] if x in US_STATES or x in CA_PROVINCES), "") if len(parts) > 1 else ""
     cities = [name for name, rx in _CITIES if rx.search(low)]
@@ -189,6 +194,13 @@ def country_of(loc):
             if x in CODES:
                 return CODES[x]
     return "US" if loc.strip() in US_STATES else ""  # "NY", "LA"
+
+
+def city(text, start=False):
+    """(its name as the text has it, in lower case, and its country) for the first city of a text that the app knows; with start only one at the very beginning."""
+    low = fold(text)
+    found = [(m.start(), -len(m.group(0)), m.group(0), name) for name, rx in _CITIES for m in [rx.match(low) if start else rx.search(low)] if m]
+    return min(found)[2:] if found else ("", "")
 
 
 def named_in(sentence):
@@ -236,6 +248,26 @@ def in_text(key):
     return IN_TEXT.get(key, key or "this country")
 
 
+# Postings call these cities by one name or the other, in lower case without accents.
+TWO_NAMES = [x.split("|") for x in (
+    "bucharest|bucuresti|bukarest", "cluj|cluj-napoca|cluj napoca", "munich|munchen|muenchen", "cologne|koln|koeln", "nuremberg|nurnberg|nuernberg", "dusseldorf|duesseldorf", "hanover|hannover", "vienna|wien",
+    "zurich|zuerich", "geneva|geneve|genf", "lucerne|luzern", "bern|berne", "basel|basle", "prague|praha", "warsaw|warszawa", "krakow|cracow", "milan|milano", "rome|roma", "turin|torino", "florence|firenze",
+    "venice|venezia", "naples|napoli", "lisbon|lisboa", "seville|sevilla", "copenhagen|kobenhavn", "gothenburg|goteborg|goeteborg", "brussels|bruxelles|brussel", "antwerp|antwerpen", "ghent|gent", "leuven|louvain",
+    "the hague|den haag", "athens|athina", "belgrade|beograd", "new york|new york city|nyc", "san francisco|sf bay area|bay area", "bangalore|bengaluru")]
+
+
+@functools.lru_cache(512)
+def _named(key):
+    low = fold(key).strip()
+    names = next((x for x in TWO_NAMES if low in x), [low])
+    return re.compile(r"(?<![a-z0-9])(?:%s)(?![a-z0-9])" % "|".join(re.escape(x) for x in sorted(names, key=len, reverse=True)))
+
+
+def names_city(loc, key):
+    """Whether a location names a city or another word of your list, also by its other name: "Bucharest" is "București" too."""
+    return bool(_named(key).search(fold(loc)))
+
+
 def _own_words(wish):
     """Entries of your list that are neither a country nor a group: cities, regions, anything else."""
     return [k for k in wish if k not in COUNTRIES and k not in GROUPS and k not in ("Remote", "Other")]
@@ -245,7 +277,7 @@ def decide(loc, wish, may_work=None):
     """The entry of your list that decides about one location. With an empty list this is the country itself."""
     low, country, remote = fold(loc), country_of(loc), is_remote(loc)
     options = []
-    exact = [k for k in _own_words(wish) if re.search(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(fold(k)), low)]
+    exact = [k for k in _own_words(wish) if names_city(loc, k)]
     if exact:
         options.append(max(exact, key=lambda k: wish[k]))
     elif country in wish:

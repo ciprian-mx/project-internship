@@ -196,8 +196,9 @@ function otherSites() {
   if (!where.length) where.push(["", "Anywhere"]);
   const paint = () => {
     const w = what.some((x) => x[0] === pickSite.what) ? pickSite.what : what[0][0], p = where.some((x) => x[0] === pickSite.where) ? pickSite.where : where[0][0], enc = encodeURIComponent;
-    const fits = (site) => !site.countries || site.countries.includes(p) || (site.countries.includes("EU") && (p === "Europe" || EUROPE.has(p)));
-    const url = (site) => site.url.replace("{what}", enc(w.toLowerCase())).replace("{where}", enc(p === "Remote" ? "" : p === "EU" ? "European Union" : named("places", p))).replace("{host}", (site.hosts || {})[p] || site.host || "");
+    const land = (S.d.towns || {})[p] || p; // a city on your list counts as its country
+    const fits = (site) => !site.countries || site.countries.includes(land) || (site.countries.includes("EU") && (land === "Europe" || EUROPE.has(land)));
+    const url = (site) => site.url.replace("{what}", enc(w.toLowerCase())).replace("{where}", enc(p === "Remote" ? "" : p === "EU" ? "European Union" : named("places", p))).replace("{host}", (site.hosts || {})[land] || site.host || "");
     again(box, () => [h("div.grid.two", h("label.field", h("span", "Field of work"), select("Field of work", what, w, (v) => ((pickSite.what = v), paint()))), h("label.field", h("span", "Place"), select("Place", where, p, (v) => ((pickSite.where = v), paint())))),
       h("ul.sites", S.d.sites.filter(fits).map((site) => h("li", link(url(site), site.name), h("span", site.about))))]);
   };

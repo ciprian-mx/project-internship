@@ -23,9 +23,9 @@ To look around first, run `python -m app --demo`. It opens the app with made-up 
 
 ### Finds internships that you can get
 
-**Searches.** It reads public lists on GitHub, the monthly "Who is hiring?" thread on Hacker News, job portals that allow it, and the careers pages of more than 500 companies. The first search takes about five minutes, and postings show up while it runs. After that it runs by itself once a day while the app is open. The lists are strongest in tech. For other fields, follow the companies you like and use "Other job sites", which opens LinkedIn, Indeed, EURES and the sites of your countries with your words filled in.
+**Searches.** It reads public lists on GitHub, the monthly "Who is hiring?" thread on Hacker News, job portals that allow it, and the careers pages of about 600 companies. Some countries have more: Romania has two job sites of its own and companies that hire mostly there, Germany has Arbeitnow and Sweden its public employment service. The first search takes about five minutes, and postings show up while it runs. After that it runs by itself once a day while the app is open. The lists are strongest in tech. For other fields, follow the companies you like and use "Other job sites", which opens LinkedIn, Indeed, EURES and the sites of your countries with your words filled in.
 
-**Reads each posting for you.** It opens the best ones and compares them with your studies, graduation date, free months, languages and right to work. "PhD students only", "6 months" or "no visa sponsorship" then cost you no time. You always see the reason and the sentence it comes from, and you can overrule it.
+**Reads each posting for you.** It opens the best ones from every place on your list and compares them with your studies, graduation date, free months, languages and right to work. "PhD students only", "6 months" or "no visa sponsorship" then cost you no time. You always see the reason and the sentence it comes from, and you can overrule it.
 
 **Scores how well it fits you, from 0 to 100.** The number has four parts, and the app shows each one: the kind of work (30), your skills against what the posting asks for (30), whether you can apply (25) and the place (15). You also see which skills you have and which are missing.
 
@@ -171,8 +171,8 @@ python -m app --help          all commands
 
 ## Make it better for everyone
 
-- **Add a company.** Paste its careers page under Settings, Companies and sources, to see whether the app can read it. To share it with everyone, add it to `config/companies.json`: for `jobs.ashbyhq.com/acme` that is `"acme": "Acme"` under `ashby`.
-- **Add a job site** that students in your country or field use to `config/sites.json`.
+- **Add a company.** Paste its careers page under Settings, Companies and sources, to see whether the app can read it. To share it with everyone, add it to `config/companies.json`: for `jobs.ashbyhq.com/acme` that is `"acme": "Acme"` under `ashby`. A company that hires mostly in one country goes under `local`, so that the app reads it only for people who look there.
+- **Add a job site** that students in your country or field use to `config/sites.json`, and "Other job sites" opens it. If its rules and its terms allow programs, the app can also read it: see `app/sources.py`.
 - **Fix a wrong decision.** The rules that read postings are in `app/fit.py`. Add the sentence that it misread to `tests/test_fit.py` first, then change the rule.
 - **Teach it a field or a skill.** Fields of work are in `app/fields.py`, skills in `app/score.py`, each with a test next to it in `tests/`.
 - **Add a question or a project.** Interview questions for your field are in `templates/questions.json`, projects that close skill gaps in `templates/projects.json`. No code needed.

@@ -90,6 +90,50 @@ class Reading(unittest.TestCase):
             self.assertEqual(postings.read("https://careers.acmehq.example/detail/7/?gh_jid=7", company="Acme")["title"], "Intern")
         self.assertIn("/boards/acmehq/", asked[0])
 
+    def test_oracle_at_the_address_of_a_company(self):
+        asked = []
+
+        def fetch(url, *a, **kw):
+            asked.append(url)
+            return json.dumps({"items": [{"Title": "Data Intern", "PrimaryLocation": "Porto, Portugal", "ExternalDescriptionStr": "<p>" + "We build ships. " * 40 + "</p>"}]})
+        with mock.patch.object(postings, "fetch", side_effect=fetch):
+            d = postings.read("https://careers.acme.example/hcmUI/CandidateExperience/en/sites/CX_1/job/300")
+        self.assertEqual(d["title"], "Data Intern")
+        self.assertTrue(asked[0].startswith("https://careers.acme.example/hcmRestApi/"))
+
+
+class Pages(unittest.TestCase):
+    """Postings on pages that no service stands behind."""
+    WORDS = ["You study computer science.", "You know Python and SQL well.", "We pay 900 EUR a month."] + ["Our team %d builds tools for sailors in every harbour." % i for i in range(14)]
+
+    def read(self, page, url="https://jobs.acme.example/job/1"):
+        with mock.patch.object(postings, "fetch_page", return_value=(page, url)):
+            return postings._page(url)
+
+    def data(self, page="", **j):
+        return self.read('<script type="application/ld+json">%s</script>%s' % (json.dumps(dict({"@type": "JobPosting", "title": "Data Intern"}, **j)), page))
+
+    def test_data_without_line_breaks_gets_them_back_from_the_page(self):
+        d = self.data("<style>p { color: red }</style><h1>Data Intern</h1>" + "".join("<p>%s</p>" % x for x in self.WORDS), description=" ".join(self.WORDS) + " .rest{margin:0}", datePosted="2026-12-29T10:00:00", validThrough="soon")
+        self.assertEqual([x for x in d["text"].split("\n") if x.strip()], self.WORDS)
+        self.assertEqual((d["posted"], d["deadline"]), ("2026-12-29", ""))
+        self.assertEqual(self.data("<p>Something else</p>", description=" ".join(self.WORDS))["text"], " ".join(self.WORDS))  # a page that says something else changes nothing
+
+    def test_a_text_that_is_spread_over_several_fields(self):
+        whole = "\n".join(self.WORDS)
+        d = self.data(description="A short introduction.", responsibilities=whole + "\n" + whole.replace("tools", "sails"), qualifications=whole, skills="Python")
+        self.assertEqual((d["text"].count("You know Python"), "short introduction" in d["text"]), (2, False))  # the same text again adds nothing
+        self.assertIn("introduction", self.data(description="A short introduction.", qualifications="\n".join(self.WORDS[:8]))["text"])
+        self.assertEqual(self.data("<body>Home Jobs Contact%s</body>" % (" menu" * 300), description="", educationRequirements=whole)["text"], whole)  # all of it stands in another field
+
+    def test_a_posting_in_the_tags_of_a_page(self):
+        page = ('<div itemscope itemtype="http://schema.org/JobPosting"><meta itemprop="datePosted" content="Tue Dec 29 02:00:00 UTC 2026"><meta itemprop="streetAddress" content="Ia\u0219i, RO, 700001"><h1><span itemprop="title">Hardware &amp; Testing Intern</span></h1>'
+                '<span itemprop="description"><div><div>%s</div><div>Apply until spring.</div></div></span><p>Our other jobs</p></div>' % "".join("<p>%s</p>" % x for x in self.WORDS))
+        d = self.read(page)
+        self.assertEqual((d["title"], d["location"], d["posted"]), ("Hardware & Testing Intern", "Ia\u0219i, RO", "2026-12-29"))
+        self.assertTrue("Apply until spring" in d["text"] and "other jobs" not in d["text"])
+        self.assertIsNone(postings._microdata('<span itemprop="description">Soon</span>'))
+
 
 if __name__ == "__main__":
     unittest.main()

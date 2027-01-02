@@ -29,6 +29,10 @@ class Fit(unittest.TestCase):
         self.verdict("Bachelor's students welcome. This is a 6-month internship.", "closed", "6 months")
         self.verdict("Bachelor's students welcome. The internship lasts 10 to 12 weeks.", "open")
         self.verdict("Bachelor's students welcome. Duration: 3 to 6 months.", "open")
+        self.verdict("Bachelor's students welcome. Gain experience in our internship programme (duration of 6 months).", "closed", "6 months")
+        self.verdict("Bachelor's students welcome to this internship, whatever the length of your experience, 6 months or none.", "open")
+        for after in ("You work at our client's office for 4 to 6 months per year, after completing the internship.", "After finishing this internship you start with a contract of 12 months."):
+            self.assertNotIn("Length", self.verdict("Bachelor's students welcome. " + after, "open")["facts"])
 
     def test_dates(self):
         self.verdict("Bachelor's students welcome. The internship starts in January 2027.", "closed", "January")
@@ -69,6 +73,37 @@ class Fit(unittest.TestCase):
     def test_your_languages(self):
         speaks = lambda *known: judge("Bachelor's students welcome. You speak fluent German.", dict(ME, languages=list(known)), "Germany", "Intern", "2026-12-01")["verdict"]
         self.assertEqual([speaks("German (C1)"), speaks("Deutsch"), speaks("German (A2)"), speaks("Spanish")], ["open", "open", "closed", "closed"])
+
+    def test_romanian_postings(self):
+        ro = lambda text, *a, **kw: self.verdict(text, *a, **dict({"region": "Romania"}, **kw))
+        ro("Cerin\u021be: student \u00een anul II sau III la o facultate de informatic\u0103.", "open", "Open to bachelor's students")
+        ro("E\u0219ti masterand la informatic\u0103.", "closed", "master's students only")
+        ro("E\u0219ti student la informatic\u0103. Stagiul este neremunerat.", "closed", "Unpaid")
+        ro("E\u0219ti student la informatic\u0103. Stagiul dureaz\u0103 \u0219ase luni, norm\u0103 \u00eentreag\u0103.", "closed", "6 months")
+        ro("E\u0219ti student la informatic\u0103. Cuno\u0219ti limba german\u0103 la nivel avansat.", "closed", "German")
+        facts = ro("E\u0219ti student la informatic\u0103. Oferim 4.500 lei brut pe lun\u0103 \u0219i tichete de mas\u0103 de 40 lei.", "open", "Open to students")["facts"]
+        self.assertTrue("4.500" in facts["Pay"] and "40 lei" not in facts["Pay"].replace("4.500", ""))
+
+    def test_vouchers_are_not_the_pay(self):
+        pay = lambda text: read("Bachelor's students welcome. " + text)["facts"].get("Pay", "")
+        for text in ("Meal vouchers worth 40 EUR a day.", "You get 40 EUR meal vouchers.", "Tichete de mas\u0103: 40 lei pe zi.", "On top of the salary you get meal vouchers of 40 EUR."):
+            self.assertEqual(pay(text), "", text)
+        for text in ("We pay 1,200 EUR a month and meal vouchers.", "Meal vouchers and a salary of 1,200 EUR a month.", "We offer 1,200 EUR a month with lunch vouchers of 40 EUR."):
+            self.assertIn("1,200", pay(text), text)
+
+    def test_any_student(self):
+        self.verdict("You are enrolled at a university and you like ships.", "open", "no level is named")
+        self.verdict("We build ships with many students.", "check", "does not say")
+
+    def test_who_may_not_apply(self):
+        for text, verdict, why in (("Students graduating in 2030 or later are not eligible.", "open", "graduation date fits"), ("Students graduating in 2028 or later are not eligible.", "closed", "up to December 2027"),
+                                   ("We cannot consider applicants graduating before 2029.", "closed", "January 2029 or later"), ("Candidates graduating in 2026 or earlier are ineligible.", "open", "graduation date fits"),
+                                   ("You can work part-time alongside your final year.", "check", "Part-time work")):
+            self.verdict("Bachelor's students welcome. " + text, verdict, why)
+
+    def test_the_last_year_or_a_masters(self):
+        self.verdict("You are in your final year of a bachelor's degree or in a master's programme.", "closed", today="2026-12-01")
+        self.verdict("Bachelor's students welcome. You can write your thesis with us if you like.", "open")
 
     def test_title_alone(self):
         self.verdict("", "closed", title="Research Intern (PhD)")

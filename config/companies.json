@@ -1,6 +1,6 @@
 {
-"about": "Job boards and names the search uses. boards: company boards by platform, {name of the board: name of the company}, each checked to belong to the company; Workday boards are written \"tenant.server/site\". a16z: names from a16z.com/investment-list. unclear_names: names too common to recognise a company by. checked: companies whose boards were already looked for. rejected: boards that belong to somebody else. Follow more companies in the app (Settings) or with: python -m app follow LINK",
-"updated": "2026-12-23",
+"about": "Job boards and names the search uses. boards: company boards by platform, {name of the board: name of the company}, each checked to belong to the company; Workday boards are written \"tenant.server/site\", those of Oracle \"host/site\", of Eightfold \"host/domain\" and of Phenom \"host/country/language\". local: companies that hire mostly in one country, by country; a search reads them only when that country is wanted, and [name, place] says where the jobs are when the company's list does not. a16z: names from a16z.com/investment-list. unclear_names: names too common to recognise a company by. checked: companies whose boards were already looked for. rejected: boards that belong to somebody else. Follow more companies in the app (Settings) or with: python -m app follow LINK",
+"updated": "2027-01-02",
 "boards": {
 "ashby": {
 "9-mothers": "9 Mothers",
@@ -14,6 +14,7 @@
 "airgarage": "AirGarage",
 "akasa": "AKASA",
 "alaro": "Alaro",
+"alchemy": "Alchemy",
 "aleph": "Aleph",
 "alleviatehealth": "Alleviate Health",
 "ambiencehealthcare": "Ambience Healthcare",
@@ -202,6 +203,7 @@
 "openrouter": "OpenRouter",
 "opensea": "OpenSea",
 "orderful": "Orderful",
+"oyster": "Oyster",
 "padlet": "Padlet",
 "palmstreet": "Palmstreet",
 "parallel-bio": "Parallel Bio",
@@ -210,6 +212,7 @@
 "pasito": "Pasito",
 "payrails": "Payrails",
 "pearlhealth": "Pearl Health",
+"percona": "Percona",
 "periodic-labs": "Periodic Labs",
 "permitflow": "PermitFlow",
 "petual": "Petual",
@@ -261,6 +264,7 @@
 "smartasset": "SmartAsset",
 "snackpass": "Snackpass",
 "snapmagic": "SnapMagic",
+"snyk": "Snyk",
 "solveintelligence": "Solve Intelligence",
 "spellbrush": "Spellbrush",
 "spoton": "SpotOn",
@@ -352,6 +356,7 @@
 "dynotherapeutics": "Dyno Therapeutics",
 "earli": "Earli",
 "earnin": "Earnin",
+"ebury": "Ebury",
 "elastic": "Elastic",
 "erasca": "Erasca",
 "everlaw": "Everlaw",
@@ -369,6 +374,7 @@
 "graphcore": "Graphcore",
 "gusto": "Gusto",
 "hackerrank": "HackerRank",
+"hootsuite": "Hootsuite",
 "humaninterest": "Human Interest",
 "imc": "IMC",
 "imgur": "Imgur",
@@ -424,6 +430,7 @@
 "sendbird": "Sendbird",
 "senrasystems": "Senra Systems",
 "setpoint": "Setpoint.io",
+"showpad": "Showpad",
 "stabilityai": "Stability AI",
 "starburst": "Starburst",
 "stripe": "Stripe",
@@ -440,6 +447,7 @@
 "ventustherapeutics": "Ventus Therapeutics",
 "waymark": "Waymark",
 "wehrtyou": "Hudson River Trading",
+"wolt": "Wolt",
 "wonderschool": "Wonderschool",
 "workboard": "WorkBoard",
 "xendit": "Xendit",
@@ -513,7 +521,11 @@
 "Deloitte6": "Deloitte",
 "Grab": "Grab",
 "Canva": "Canva",
-"Nagarro1": "Nagarro"
+"Nagarro1": "Nagarro",
+"AUMOVIO": "AUMOVIO",
+"Coface": "Coface",
+"Evolution": "Evolution",
+"Playtech": "Playtech"
 },
 "workday": {
 "nvidia.wd5/NVIDIAExternalCareerSite": "NVIDIA",
@@ -555,6 +567,83 @@
 "geaerospace.wd5/GE_ExternalSite": "GE Aerospace",
 "rollsroyce.wd3/professional": "Rolls-Royce",
 "cc.wd3/ChanelCareers": "Chanel"
+},
+"teamtailor": {
+"gameloft.teamtailor.com": "Gameloft"
+},
+"oracle": {
+"ehth.fa.em2.oraclecloud.com/CX_2001": "Garrett Motion",
+"enterpriseplatform.dell.com/careers": "Dell Technologies",
+"ibqbjb.fa.ocs.oraclecloud.com/Honeywell": "Honeywell",
+"iacfgs.fa.ocs.oraclecloud.com/Expleo": "Expleo",
+"fa-evmr-saasfaprod1.fa.ocs.oraclecloud.com/CX_1": "Nokia",
+"eeho.fa.us2.oraclecloud.com/jobsearch": "Oracle"
+},
+"eightfold": {
+"jobs.ericsson.com/ericsson.com": "Ericsson",
+"jobs.infineon.com/infineon.com": "Infineon",
+"apply.careers.microsoft.com/microsoft.com": "Microsoft",
+"careers.qualcomm.com/qualcomm.com": "Qualcomm",
+"jobs.vodafone.com/vodafone.com": "Vodafone"
+},
+"phenom": {
+"careers.hpe.com/us/en": "Hewlett Packard Enterprise",
+"join.pmicareers.com/gb/en": "Philip Morris International",
+"www.pgcareers.com/global/en": "Procter & Gamble"
+},
+"sitemap": {
+"https://jobs.atos.net/sitemap.xml": "Atos",
+"https://careers.bat.com/sitemap.xml": "BAT",
+"https://erstegroup-careers.com/sitemap.xml": "Erste Group",
+"https://careers.ey.com/sitemap.xml": "EY",
+"https://careers.ing.com/sitemap.xml": "ING",
+"https://jobs.renesas.com/sitemap.xml": "Renesas",
+"https://jobs.schaeffler.com/sitemap.xml": "Schaeffler",
+"https://careers.societegenerale.com/sitemap.xml": "Société Générale",
+"https://www.softwire.com/sitemap.xml": "Softwire",
+"https://careers.veeam.com/sitemap.xml": "Veeam",
+"https://jobs.worldline.com/sitemap.xml": "Worldline"
+}
+},
+"local": {
+"Romania": {
+"greenhouse": {
+"planable": "Planable",
+"scbitdefendersrl": "Bitdefender"
+},
+"smartrecruiters": {
+"ASSISTSoftware": "ASSIST Software",
+"Accesa": "Accesa",
+"Medicover": "Medicover"
+},
+"recruitee": {
+"sgbelectroalfa": ["SGB Electro-Alfa", "Botosani, Romania"],
+"veocareers": "Veolia Romania"
+},
+"teamtailor": {
+"kambi.teamtailor.com": "Kambi",
+"zitec.teamtailor.com": "Zitec"
+},
+"bamboohr": {
+"fintechos": "FintechOS"
+},
+"sitemap": {
+"https://www.cegeka.com/sitemap.xml": "Cegeka",
+"https://join.generalicee.com/sitemap.xml": "Generali",
+"https://careers.nttdata.ro/sitemap.xml": "NTT DATA Romania"
+},
+"page": {
+"https://www.acronis.com/en/careers/jobs/": "Acronis",
+"https://adfin.com/careers": "Adfin",
+"https://jobs.jobvite.com/amberstudiocareers/jobs/positions": "Amber",
+"https://atek.ro/career.html": ["Atek Software", "Iasi, Romania"],
+"https://careers.centric.eu/ro/open-positions/": ["Centric", "Iasi, Romania"],
+"https://heavensolutions.com/careers/": ["Heaven Solutions", "Iasi, Romania"],
+"https://levi9.ro/jobs/": ["Levi9", "Iasi, Romania"],
+"https://career.luxoft.com/jobs?keyword=intern": "Luxoft",
+"https://veridion.com/company/careers": ["Veridion", "Bucharest, Romania"],
+"https://xwiki.com/en/careers": "XWiki"
+}
 }
 },
 "a16z": [

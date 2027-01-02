@@ -8,6 +8,7 @@ Nothing here sends anything, deletes for good, or opens a link that the person d
 """
 import datetime as dt
 import json
+import os
 import re
 import secrets
 import threading
@@ -192,7 +193,7 @@ def in_place(x, place):
     if key in places.COUNTRIES or key in places.GROUPS:
         found = {c for c in map(places.country_of, places.split(loc)) if c} or {places.where(x)}
         return any(c == key or c in places.GROUPS.get(key, ()) for c in found)
-    return has_words(fold(loc), key)
+    return places.names_city(loc, key) or has_words(fold(loc), key)
 
 
 def field_key(text):
@@ -467,7 +468,11 @@ class Tools:
         s = {"id": "u-%s" % secrets.token_hex(6), "tool": tool, "text": text, "names": names[:5], "more": max(0, len(names) - 5)}
         s.update({k: v for k, v in more.items() if v})
         if any(self.was.values()):
-            write_json(self.store.path("trash", "undo", s["id"] + ".json"), dict(self.was, time=now(), text=text))
+            file = self.store.path("trash", "undo", s["id"] + ".json")
+            latest = max([p.stat().st_mtime_ns for p in file.parent.glob("u-*.json")] or [0])
+            write_json(file, dict(self.was, time=now(), text=text))
+            if file.stat().st_mtime_ns <= latest:  # two changes in the same moment: the order decides which one "undo" means
+                os.utime(str(file), ns=(latest + 1000000,) * 2)
             s["undo"], self.was = True, {}
             for old in sorted(self.store.path("trash", "undo").glob("u-*.json"), key=lambda p: p.stat().st_mtime)[:-KEEP]:
                 try:

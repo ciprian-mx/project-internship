@@ -10,6 +10,7 @@ import queue
 import re
 import threading
 import time
+from urllib.parse import urlsplit
 
 from . import boards, fields, fit, paths, places, postings, score, sources
 from .net import readable, why
@@ -17,7 +18,7 @@ from .store import StoreError, known_role, role_key
 from .util import Crew, fold, norm, now, posting_id, read_text, today, write_json
 
 WEIGHT = {0: None, 1: 6, 2: 14, 3: 22}  # how much a place or a kind of work counts, by the importance you gave it
-RULES = 2  # goes up when the rules in fit.py, score.py or places.py change: saved postings are then judged again
+RULES = 3  # goes up when the rules in fit.py, score.py or places.py change: saved postings are then judged again
 
 GRADUATE = re.compile(r"\bphd\b|ph\.d|doctoral|postdoc", re.I)
 MASTERS = re.compile(r"master'?s? student|graduate student|\bmsc\b|\bmaster\b(?! data)|thesis|abschlussarbeit|afstudeer|fin d.?[ée]tudes|final year|\bhbo\b", re.I)
@@ -30,11 +31,20 @@ GROWN_UP = {"facebook", "meta", "twitter", "airbnb", "lyft", "pinterest", "roblo
             "navan", "waymo"}
 
 
-def load_companies(store=None):
-    """config/companies.json, plus the boards that this computer discovered and those that you follow."""
+def load_companies(store=None, profile=None):
+    """config/companies.json, plus the boards that this computer discovered and those that you follow.
+
+    The companies under "local" hire mostly in one country, so a search reads them only when the profile wants it.
+    Some of their lists name no place: "homes" says where such a job is."""
     c = json.loads(read_text(paths.CONFIG / "companies.json", "{}"))
     found = {p: dict((c.get("boards") or {}).get(p) or {}) for p in boards.PLATFORMS}
-    followed = []
+    followed, homes, wants = [], {}, sources.Context(profile).wants_place if profile else lambda country: True
+    for country, more in (c.get("local") or {}).items():
+        for p, b in more.items() if wants(country) else ():
+            for slug, name in b.items():
+                found[p][slug], home = name if isinstance(name, list) else (name, "")
+                if home:
+                    homes[(p, slug)] = home
     if store:
         own = store.read("boards.json", {})
         for p, more in (own.get("boards") or {}).items():
@@ -42,18 +52,19 @@ def load_companies(store=None):
         followed = [x for x in own.get("followed") or [] if x.get("platform") in boards.PLATFORMS and x.get("slug")]
         for x in followed:
             found[x["platform"]][x["slug"]] = x.get("name") or ""
-    c["boards"], c["followed"] = found, followed
+    c["boards"], c["followed"], c["homes"] = found, followed, homes
     return c
 
 
 def company_at(store, url):
     """The company behind a link to a job board, or ""."""
-    found = boards.traces(url)
+    found, known = boards.traces(url), load_companies(store)["boards"]
     if not found:
-        return ""
+        host = urlsplit(url or "").netloc.lower()
+        return next((name for p in ("sitemap", "phenom", "eightfold", "oracle") for slug, name in known[p].items() if host and host in slug.split("/")), "")
     platform, slug = found[0]
-    bare = re.split(r"[/.]", slug.split(":")[-1])[0]
-    return (load_companies(store)["boards"].get(platform) or {}).get(slug) or re.sub(r"[-_]+", " ", bare).strip().title()
+    bare = re.split(r"[/.]", slug.split(":")[-1])[0] if platform not in ("oracle", "eightfold") else re.sub(r"^CX(_\d+)?$", "", slug.split("/")[-1].split(".")[0])
+    return known.get(platform, {}).get(slug) or re.sub(r"[-_]+", " ", bare).strip().title()
 
 
 def follow(store, url, name=""):
@@ -167,6 +178,8 @@ def rate(p, profile, now_date):
     The score that the app shows is made later in score.py, when the posting has been read."""
     prefs = profile.get("search") or {}
     wanted, wish = fields.kinds(p["title"], prefs, p["hn"], p["dept"]), prefs.get("regions") or {}
+    if not wanted and not fields.kind_of(p["dept"]) and fields.is_programme(p["title"], " ".join([p["company"]] + p["locations"])):  # its text decides, see judge()
+        wanted, p["general"] = [(1, "a programme, its text names the kinds of work")], True
     place = WEIGHT[fields.level(wish.get(p["region"], 0))] if wish else WEIGHT[2]
     if not wanted or place is None:
         return None, []
@@ -262,7 +275,7 @@ def gather(profile, store, emit, clock, companies, early=None, then=None):
         total = sum(len(b) for b in companies["boards"].values())
         emit("Reading company job boards", 0, total)
         posts, read, left, failed = sources.read_boards(companies["boards"], lambda done, n: emit("Reading company job boards", done, n), lambda: clock.over(0.45),
-                                                        wanted=lambda p: fields.position_fits(p["title"], prefs, p["intern"]), positions=positions,
+                                                        wanted=lambda p: fields.position_fits(p["title"], prefs, p["intern"]), positions=positions, homes=companies.get("homes"),
                                                         order=lambda p, slug: "" if (p, slug) in mine else log.get("%s:%s" % (p, slug), "0"))
         names = {(x["platform"], x["name"]) for x in companies["followed"]}
         for p in posts:
@@ -290,14 +303,19 @@ def yours(store):
     return apps, set(matches) | set(store.seen()) | {posting_id(x["url"]) for x in apps + list(matches.values()) if x.get("url")}
 
 
+def twin(key):
+    """A company is often called a little differently on a job site, "Acme Romania" for "Acme", so only its first word counts there."""
+    return key[0].split(" ")[0], key[1]
+
+
 def shortlist(posts, profile, startups, store):
     """New candidates, best first, without the ones you already have."""
     prefs, date = profile.get("search") or {}, dt.date.today()
     matches, seen, (apps, have) = store.matches(), store.seen(), yours(store)
     known_roles = {role_key(a.get("company"), a.get("role"))[:2] for a in apps}
     known = {role_key(m.get("company"), m.get("title"), m.get("region") or "") for m in matches.values()} | {known_role(v) for v in seen.values()}
-    best = {}
-    for p in posts:
+    best, twins = {}, {twin(k) for k in known | known_roles}
+    for p in sorted(posts, key=lambda p: p["source"] in sources.REPEATS):  # a company's own page counts before a job site that repeats it
         if not suits(p, profile):
             continue
         p["region"], p["country"] = locate(p["locations"], p["title"], profile)
@@ -306,8 +324,9 @@ def shortlist(posts, profile, startups, store):
         if rank is None or rank < int(prefs.get("min_score") or 50):
             continue
         mid, key = posting_id(p["url"]), role_key(p["company"], p["title"], p["region"])
-        if mid in have or key in known or key[:2] in known_roles:
+        if mid in have or key in known or key[:2] in known_roles or (p["source"] in sources.REPEATS and twin(key) in twins):
             continue
+        twins.add(twin(key))
         if key not in best or rank > best[key]["score"]:
             extra = len(p["locations"]) - 3
             best[key] = dict(p, id=mid, score=rank, why=why, location="; ".join(p["locations"][:3]) + (" +%d more" % extra if extra > 0 else ""))
@@ -337,9 +356,30 @@ def not_read(kind, before):
             "again": later(hours if kind != "silent" or tries < 3 else 72)}
 
 
+def judge(text, profile, m):
+    """What the text of a posting says about it. Some came in although their list said too little, and only now it shows whether they are for you:
+    "rough" ones have their real place from their page, and "general" ones are programmes whose title names no kind of work."""
+    f, prefs = score.read(text, profile, places.where(m), m.get("title") or m.get("role") or "", m.get("company") or ""), profile.get("search") or {}
+    wish, no = prefs.get("regions") or {}, ""
+    if "rough" in m and wish and not fields.level(wish.get(m.get("region"), 0)):
+        no = "It is in %s, which is not on your list" % (places.label(m.get("country") or "") or "another place")
+    elif m.get("general") and not fields.kinds_in(text, prefs):
+        no = "Its text names none of the kinds of work on your list"
+    return dict(f, verdict="closed", why=[no], quote="") if no else f
+
+
+# "Location" with the place behind a colon or on the next line.
+SPOT = re.compile(r"(?im)^\W*(?:job |work |office )?(?:locations?|offices?|city|standort|lieu|loca[t\u021b\u0163]i[ae]|ora[s\u0219\u015f])[ \t]*(?::|\n)\s*(\S.{1,60})$")
+
+
+def spot_in(text):
+    """The place that a page gives in a line of its own, when the app knows it."""
+    return next((m.group(1).strip() for m in SPOT.finditer(text or "") if places.city(m.group(1), start=True)[0] or places.country_of(m.group(1))), "")
+
+
 def examine(item, profile, keep=None):
     """Opens one posting. Returns (state, fields to store). keep(text, title) can store its text."""
-    region, title, company = places.where(item), item.get("title") or item.get("role") or "", item.get("company") or ""
+    region, title, company, more = places.where(item), item.get("title") or item.get("role") or "", item.get("company") or "", {}
     try:
         d = {"text": item.get("text") or "", "deadline": ""}
         if len(d["text"]) < 200:
@@ -354,10 +394,18 @@ def examine(item, profile, keep=None):
         return "unread", {} if e.kind == "blocked" else {"fit": not_read(e.kind, item.get("fit") or {})}
     if keep:
         keep(d["text"], d.get("title") or "")
-    f = score.read(d["text"], profile, region, title, company)
+    if "title" in item and d.get("posted") and not item.get("posted"):
+        more["posted"] = d["posted"]
+    if item.get("rough"):  # so far the title and the place come from an address, and the page says them better
+        title, spots = d.get("title") or title, places.split(d.get("location") or spot_in(d["text"])) or places.split(item.get("location") or "")
+        here, country = locate(spots, title, profile)
+        more.update(title=title, location="; ".join(spots[:3]), region=here, country=country, rough=False)
+    if item.get("general"):
+        more["dept"] = ", ".join(name for _, name in fields.kinds_in(d["text"], profile.get("search") or {})[:3])
+    f = judge(d["text"], profile, dict(item, **more))
     if d.get("deadline") and "Deadline" not in f["facts"] and not d.get("generated"):
         f["facts"]["Deadline"] = d["deadline"]
-    more = {"fit": f}
+    more["fit"] = f
     if d.get("url") and d["url"].startswith("https://") and d["url"] != item["url"]:
         more["url"] = d["url"]
     return f["verdict"], more
@@ -370,7 +418,7 @@ def take_text(store, match_id, text):
         raise StoreError("That posting is no longer in the list.")
     if len(text.strip()) < 80:
         raise StoreError("Paste the whole text of the posting.")
-    f = dict(score.read(text, store.profile(), places.where(m), m.get("title") or "", m.get("company") or ""), pasted=True)
+    f = dict(judge(text, store.profile(), m), pasted=True)
     store.save_match_text(match_id, text)
     state = "closed" if f["verdict"] == "closed" else "new"
     return store.update_matches({match_id: dict({"fit": f}, **({"state": state} if m.get("state") in ("new", "closed", "gone") else {}))})[match_id]
@@ -401,7 +449,7 @@ def refresh(store, profile, everything=False):
             store.save_match_text(k, "")
             changes.setdefault(k, {}).update(fit={}, state="new")
         elif text:
-            new = score.read(text, profile, places.where(m), m.get("title") or "", m.get("company") or "")
+            new = judge(text, profile, m)
             new["facts"] = dict({x: v for x, v in (f.get("facts") or {}).items() if x == "Deadline"}, **new["facts"])
             new.update({x: f[x] for x in ("checked", "pasted") if x in f})
             if new != f:
@@ -428,11 +476,24 @@ def refresh(store, profile, everything=False):
 def as_match(p, state, more):
     return dict({"company": p["company"], "title": p["title"], "location": p["location"], "url": p["url"], "posted": p["posted"], "source": p["source"],
                  "region": p["region"], "country": p.get("country") or "", "dept": p.get("dept") or "", "score": p["score"], "why": p["why"], "kind": "startup" if p["startup"] else "job",
-                 "tag": p["tag"], "state": state, "found": today()}, **dict({"deadline": p["until"]} if p.get("until") else {}, **more))
+                 "tag": p["tag"], "state": state, "found": today()}, **dict({"deadline": p["until"]} if p.get("until") else {}, **dict({k: True for k in ("rough", "general") if p.get(k)}, **more)))
+
+
+# How often a place gets its turn: the best places have three turns for each one of a good place.
+TURNS = {3: 3, 2: 1, 1: 0.5, 0: 0.1}
+
+
+def in_turns(ranked, wish):
+    """The best first, but every place on your list gets its turn. Otherwise hundreds of postings from the best place use up the search before a good place is looked at."""
+    seen, order = {}, []
+    for p in ranked:
+        seen[p["region"]] = seen.get(p["region"], 0) + 1
+        order.append((seen[p["region"]] / TURNS[fields.level(wish.get(p["region"], 0))], len(order), p))
+    return [p for _, _, p in sorted(order, key=lambda x: x[:2])] if wish else list(ranked)
 
 
 def pick(store, ranked, profile, emit, clock, open_limit=170, workers=8, want=0, seconds=0):
-    """Opens postings from the top until enough of them are open to you, and stores them as it goes. Returns {id: match}."""
+    """Opens postings, the best first and every place in turn, until enough of them are open to you, and stores them as it goes. Returns {id: match}."""
     prefs, began = profile.get("search") or {}, time.time()
     wish = prefs.get("regions") or {}
     importance = lambda region: fields.level(wish.get(region, 0)) if wish else 3
@@ -442,6 +503,7 @@ def pick(store, ranked, profile, emit, clock, open_limit=170, workers=8, want=0,
     room = lambda region: max(2, int(want * share[importance(region)]))
     per_company, per_region, taken, startups, low_startups, opened, out = {}, {}, 0, 0, 0, 0, {}
     have, twice = yours(store)[1], {}
+    ranked = in_turns(ranked, wish)
     # A few startups first, so that big companies do not fill the whole day.
     queue = [p for p in ranked if p["startup"]][:want_startups * 3]
     chosen = {p["id"] for p in queue}
@@ -608,12 +670,12 @@ def _run(store, emit, clock, check_only, again):
     new, used, missed, scanned = {}, [], [], 0
     if not check_only:
         store.backup()
-        companies = load_companies(store)
+        companies = load_companies(store, profile)
         startups = Startups(companies, store.path(".cache", "yc.json"))
         choose = lambda posts, **limits: new.update(pick(store, shortlist(posts, profile, startups, store), profile, emit, clock, **limits))
 
         # The very first search shows a few postings early on, instead of an empty page for some minutes.
-        early = None if store.matches() else lambda posts: choose(posts, want=8, open_limit=24, seconds=40)
+        early = None if store.matches() else lambda posts: choose([p for p in posts if p["source"] not in sources.REPEATS], want=8, open_limit=24, seconds=40)
         posts, used, missed, health = gather(profile, store, emit, clock, companies, early, startups.refresh)
         scanned = len(posts)
         store.set_state(sources=dict(store.state().get("sources") or {}, **{k: dict(v, time=now()) for k, v in health.items()}))

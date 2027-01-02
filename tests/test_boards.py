@@ -1,7 +1,9 @@
 import datetime as dt
 import json
+import re
 import time
 import unittest
+import urllib.error
 from unittest import mock
 
 from app import boards
@@ -18,7 +20,7 @@ def answers(*pairs):
 
 
 def read(platform, slug, *pairs, **kw):
-    with mock.patch.object(boards, "fetch", side_effect=answers(*pairs)), mock.patch.object(boards.WORKDAY_GAP, "wait"):
+    with mock.patch.object(boards, "fetch", side_effect=answers(*pairs)), mock.patch.object(boards.WORKDAY_GAP, "wait"), mock.patch.object(boards.EIGHTFOLD_GAP, "wait"):
         return boards.read_board(platform, slug, "Acme", **kw)
 
 
@@ -109,6 +111,65 @@ class Readers(unittest.TestCase):
         self.assertEqual(told, sorted(told))
 
 
+class LargeCompanies(unittest.TestCase):
+    """Boards with thousands of jobs. The app types its words into their search and turns the pages."""
+
+    def test_oracle(self):
+        asked = []
+
+        def page(url, data):
+            asked.append((re.search(r"keyword=(\w+)", url).group(1), int(re.search(r"offset=(\d+)", url).group(1))))
+            jobs = [{"Id": 3000 + i, "Title": "Data Intern %d" % i if i < 100 else "Plant Manager", "PostedDate": "2026-12-01", "PrimaryLocation": "MILANO, Italy", "secondaryLocations": [{"Name": "Turin, Italy"}]} for i in range(350)]
+            return json.dumps({"items": [{"TotalJobsCount": 350, "requisitionList": jobs[asked[-1][1]:asked[-1][1] + 100]}]})
+        p = read("oracle", "acme.fa.example.com/CX_1", ("acme.fa.example.com/hcmRestApi/", page))
+        self.assertEqual((p[0]["title"], p[0]["locations"], p[0]["posted"], p[0]["source"], p[0]["url"]),
+                         ("Data Intern 0", ["Milano, Italy", "Turin, Italy"], "2026-12-01", "Oracle", "https://acme.fa.example.com/hcmUI/CandidateExperience/en/sites/CX_1/job/3000"))
+        self.assertEqual(asked, [(word, start) for word in ("internship", "intern", "praktikum") for start in (0, 100)])  # the second page names no internship any more
+
+    def test_eightfold(self):
+        job = {"id": 41, "name": "Chip Design Intern", "standardizedLocations": ["Graz, Austria"], "postedTs": 1796000000, "department": "Design"}
+        p = read("eightfold", "jobs.acme.example/acme.example", ("jobs.acme.example/api/pcsx/search?domain=acme.example&query=intern", {"data": {"count": 1, "positions": [job]}}))
+        self.assertEqual([(x["title"], x["locations"], x["posted"], x["dept"], x["url"]) for x in p], [("Chip Design Intern", ["Graz, Austria"], "2026-11-30", "Design", "https://jobs.acme.example/careers/job/41?domain=acme.example")])
+
+    def test_phenom(self):
+        jobs = [{"jobId": "77", "title": "Supply Chain: Student", "multi_location": ["Porto, Portugal", "Lisbon, Portugal"], "postedDate": "2026-12-01T00:00:00.000+0000", "type": "Internship", "category": "Logistics"},
+                {"jobId": "78", "title": "Finance Intern", "cityStateCountry": "Ghent, Belgium"}]
+        page = "<script>var phApp = phApp || {}; phApp.ddo = %s; phApp.other = {};</script>" % json.dumps({"eagerLoadRefineSearch": {"totalHits": 2, "data": {"jobs": jobs}}})
+        p = read("phenom", "careers.acme.example/global/en", ("careers.acme.example/global/en/search-results?keywords=intern", page))
+        self.assertEqual([(x["title"], x["locations"], x["intern"], x["dept"]) for x in p], [("Supply Chain: Student", ["Porto, Portugal", "Lisbon, Portugal"], True, "Logistics"), ("Finance Intern", ["Ghent, Belgium"], False, "")])
+        self.assertEqual((p[0]["url"], p[0]["posted"]), ("https://careers.acme.example/global/en/job/77/Supply-Chain-Student", "2026-12-01"))
+        self.assertEqual(read("phenom", "careers.acme.example/global/en", ("search-results", "<p>We are working on this page.</p>")), [])
+
+    def test_a_site_that_wants_a_break_keeps_what_was_read(self):
+        def tired(after):
+            def page(url, data):
+                start = int(re.search(r"start=(\d+)", url).group(1))
+                if start >= after:
+                    raise urllib.error.HTTPError(url, 429, "Too many requests", {}, None)
+                return json.dumps({"data": {"count": 90, "positions": [{"id": start + i, "name": "Data Intern"} for i in range(10)]}})
+            return read("eightfold", "jobs.acme.example/acme.example", ("jobs.acme.example", page))
+        self.assertEqual(len(tired(after=30)), 30)
+        self.assertRaises(urllib.error.HTTPError, tired, after=0)  # nothing at all is a problem that the app should name
+
+
+class SiteMaps(unittest.TestCase):
+    def test_what_an_address_says(self):
+        for path, job in {
+                "jobs.acme.example/job/New-York-Sales-Intern-NY-10001/137983/": ("Sales Intern", "New York, United States", "137983"), "careers.acme.example/job/new-york/sales-intern/104/480154": ("Sales Intern", "New York, United States", "480154"),
+                "jobs.acme.example/job/Graz-Data-Intern-8010/55/": ("Data Intern", "Graz, Austria", "55"), "jobs.acme.example/job/M%C3%BCnchen-Werkstudent-Controlling-BY-80331/77/": ("Werkstudent Controlling", "München, Germany", "77"),
+                "jobs.acme.example/job/Ia%C8%99i-Internship-Hardware-Testing-700001/78/": ("Internship Hardware Testing", "Iași, Romania", "78"), "jobs.acme.example/job/Cluj-Napoca-AI-Research-Intern/79/": ("AI Research Intern", "Cluj Napoca, Romania", "79"),
+                "jobs.acme.example/job/Porto-Intern-Supply-Chain-2027/81/": ("Intern Supply Chain 2027", "Porto, Portugal", "81"), "www.acme.example/en/jobs/hr-intern-lisbon.html": ("HR Intern Lisbon", "Lisbon, Portugal", ""),
+                "www.acme.example/careers/open-roles/software-internship-2027-romania": ("Software Internship 2027 Romania", "Romania", ""), "www.acme.example/news/careers/our-new-interns-2027": None, "www.acme.example/about": None}.items():
+            self.assertEqual(boards.from_address("https://" + path), job, path)
+
+    def test_every_job_comes_once(self):
+        page = lambda *links: "<?xml version='1.0'?><urlset>%s</urlset>" % "".join("<url><loc>%s</loc></url>" % x for x in links)
+        index = "<?xml version='1.0'?><sitemapindex><sitemap><loc>https://jobs.acme.example/sitemap-jobs.xml</loc></sitemap><sitemap><loc>https://jobs.acme.example/sitemap-news.xml</loc></sitemap></sitemapindex>"
+        p = read("sitemap", "https://jobs.acme.example/sitemap.xml", ("sitemap.xml", index), ("sitemap-news.xml", page("https://jobs.acme.example/job/Graz-Old-Intern/1/")),
+                 ("sitemap-jobs.xml", page("https://jobs.acme.example/de/job/Graz-Praktikum-Einkauf-8010/55/", "https://jobs.acme.example/en/job/Graz-Purchasing-Intern-8010/55/", "https://jobs.acme.example/", "<![CDATA[https://jobs.acme.example/job/Lyon-Data-Intern/56/]]>")))
+        self.assertEqual([(x["title"], x["locations"], x["rough"]) for x in p], [("Purchasing Intern", ["Graz, Austria"], True), ("Data Intern", ["Lyon, France"], True)])  # in English where there is a choice
+
+
 class Lists(unittest.TestCase):
     TODAY = dt.date(2026, 12, 23)
 
@@ -148,7 +209,35 @@ class Lists(unittest.TestCase):
         self.assertFalse(any("Buyer" in x["title"] or x["url"].endswith("#top") for x in p))
 
 
+    def test_a_list_that_names_the_kind_below_the_title(self):
+        page = """<a href="/jobs/1"><h3>Platform Engineering</h3><p>Oslo, Norway · Internship · Posted 10 November</p></a> <a href="/open">View open internships</a> <a href="/jobs/2"><span>Data Intern</span><span>Botosani,</span></a>
+                  <a href="/jobs/3">Design Intern – BUCHAREST, Romania</a>"""
+        p = boards.from_page("Acme", "https://acme.example/careers", page, "https://acme.example/careers")
+        self.assertEqual([(x["title"], x["locations"]) for x in p[:2]], [("Platform Engineering (Internship)", ["Oslo, Norway"]), ("Data Intern", ["Botosani"])])
+        self.assertEqual(len(p), 3)  # the link to the list itself is none
+
+    def test_a_list_without_places(self):
+        posts = [boards.post("Acme", "Data Intern", [""], "https://acme.example/1", "", "Careers page"), boards.post("Acme", "Sales Intern", ["BERLIN, Germany,"], "https://acme.example/2", "", "Careers page")]
+        with mock.patch.object(boards, "read_board", return_value=posts):
+            out = boards.read_boards({"page": {"https://acme.example": "Acme"}}, homes={("page", "https://acme.example"): "Iasi, Romania"})[0]
+        self.assertEqual([p["locations"] for p in out], [["Iasi, Romania"], ["Berlin, Germany"]])
+
+
 class Links(unittest.TestCase):
+    def test_services_that_large_companies_use(self):
+        for url, board in {"https://acme.fa.example.com/hcmUI/CandidateExperience/en/sites/CX_1/job/300": ("oracle", "acme.fa.example.com/CX_1"), "https://jobs.acme.example/careers?domain=acme.example": ("eightfold", "jobs.acme.example/acme.example"),
+                           "https://jobs.acme.example/careers/job/4411?domain=acme.example&hl=en": ("eightfold", "jobs.acme.example/acme.example")}.items():
+            self.assertEqual(boards.traces(url), [board], url)
+        self.assertEqual(boards.behind("<script>phApp.ddo = {}</script>", "https://careers.acme.example/global/en/search-results"), [("phenom", "careers.acme.example/global/en")])
+        jobs = "".join('<a href="/job/Graz-Data-Intern-8010/%d/">Data Intern</a>' % i for i in (55, 56))
+        self.assertEqual(boards.behind(jobs, "https://jobs.acme.example/go/Students/1/"), [("sitemap", "https://jobs.acme.example/sitemap.xml")])
+        self.assertEqual(boards.behind('<a href="/about">About</a>', "https://acme.example/"), [])
+
+    def test_a_long_run_of_letters_takes_no_time(self):
+        began = time.time()
+        self.assertEqual(boards.traces("<script>%s</script>" % ("abcdefghij" * 40000)), [])
+        self.assertLess(time.time() - began, 10)  # it was minutes before
+
     def test_which_service_is_behind_a_link(self):
         for link, found in (("https://boards.greenhouse.io/acme/jobs/123", ("greenhouse", "acme")), ("https://acme.example/x.js?https://boards.greenhouse.io/embed/job_board/js?for=acme2", ("greenhouse", "acme2")),
                             ("https://jobs.eu.lever.co/acme/1-2", ("lever", "eu:acme")), ("https://jobs.ashbyhq.com/Acme%20Labs", ("ashby", "Acme%20Labs")), ("https://careers.smartrecruiters.com/AcmeGroup/x", ("smartrecruiters", "AcmeGroup")),

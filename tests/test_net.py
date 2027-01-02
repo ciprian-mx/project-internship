@@ -72,6 +72,12 @@ class Net(unittest.TestCase):
         self.assertTrue(net.readable("You study physics.\n\tWe build lasers – in Łódź."))
         self.assertFalse(net.readable(net.decode(gzip.compress(("You study physics. " * 200).encode()))))
 
+    def test_letters_that_a_site_encoded_twice(self):
+        twice = lambda s: s.encode("utf-8").decode("latin-1")
+        self.assertEqual(net.mended(twice("Iași și București")), "Iași și București")
+        self.assertEqual(net.decode(twice("Timișoara").encode("utf-8"), "utf-8"), "Timișoara")
+        self.assertEqual(net.mended("Zürich, São Paulo, 20 £"), "Zürich, São Paulo, 20 £")  # real text stays as it is
+
 
 if __name__ == "__main__":
     unittest.main()

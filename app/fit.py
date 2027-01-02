@@ -14,50 +14,54 @@ from . import fields, places
 from .util import fold, today as _today
 
 MONTHS = {}
-for _i, _names in enumerate(["january januar janvier gennaio jan", "february februar fevrier febbraio feb", "march marz maerz mars marzo mar",
-                             "april avril aprile apr", "may mai maggio", "june juni juin giugno jun", "july juli juillet luglio jul",
-                             "august aout agosto aug", "september septembre settembre sept sep", "october oktober octobre ottobre oct okt",
-                             "november novembre nov", "december dezember decembre dicembre dec dez"], 1):
+for _i, _names in enumerate(["january januar janvier gennaio ianuarie jan", "february februar fevrier febbraio februarie feb", "march marz maerz mars marzo martie mar",
+                             "april avril aprile aprilie apr", "may mai maggio", "june juni juin giugno iunie jun", "july juli juillet luglio iulie jul",
+                             "august aout agosto aug", "september septembre settembre septembrie sept sep", "october oktober octobre ottobre octombrie oct okt",
+                             "november novembre noiembrie nov", "december dezember decembre dicembre decembrie dec dez"], 1):
     for _n in _names.split():
         MONTHS[_n] = _i
 MONTH = r"(?:%s)" % "|".join(sorted(MONTHS, key=len, reverse=True))
 NAMES = ["", "January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
 NUMBERS = {w: i for i, w in enumerate("one two three four five six seven eight nine ten eleven twelve".split(), 1)}
+NUMBERS.update(zip("doua trei patru cinci sase sapte opt noua zece".split(), range(2, 11)))
 WEEKS_PER_MONTH = 4.345
 
 SOFT_HEAD = re.compile(r"prefer|nice[- ]to[- ]have|bonus|stand out|desirable|desired|advantage|extra credit|would be great|icing|von vorteil|"
-                       r"wunschenswert|atout|serait un plus|\bplus\b|good to have|not required", re.I)
+                       r"wunschenswert|atout|serait un plus|\bplus\b|good to have|not required|avantaj|de preferat", re.I)
 HARD_HEAD = re.compile(r"requir|qualif|minimum|must|who you|you are|you have|your profile|about you|profil|we expect|we.re looking|looking for|"
-                       r"need to see|you.ll need|eligib|basic|chi sei|was du mitbringst|anforderung", re.I)
+                       r"need to see|you.ll need|eligib|basic|chi sei|was du mitbringst|anforderung|cerint|candidat\w* ideal|ce (?:cautam|asteptam)|ne dorim|calificari", re.I)
 SOFT = re.compile(r"\b(is|are|would be|considered|seen as) an? (\w+ )?(plus|advantage|asset|bonus)|\ba (strong |big |definite )?plus\b|nice[- ]to[- ]have|"
                   r"prefer(red|ably|ence)|ideally|desirable|beneficial|not (required|necessary|mandatory|needed)|is a bonus|von vorteil|wunschenswert|"
-                  r"idealerweise|un plus|un atout|serait|bonus points|optional", re.I)
+                  r"idealerweise|un plus|un atout|serait|bonus points|optional|(?:constituie|reprezinta|este|sunt|un|ca) (?:un |real |mare )*avantaj|de prefer(?:at|inta)|preferabil|"
+                  r"nu (?:este|sunt) (?:necesar|obligatori)", re.I)
 
 BACHELOR = re.compile(r"\bbachelor\w*|\bbsc\b|\bbeng\b|\bundergrad\w*|\blicent[ae]\b|\blicence\b|bac ?\+ ?3\b|\btriennale\b|"
                       r"\bbs\b(?=\s*(/|,|or|and|degree|in\b|student))|\bba\b(?=\s*/)|"
                       r"\bfreshm[ae]n\b|\bsophomores?\b|\brising (junior|senior)s?\b|\bjuniors?,? (or |and |/ ?)?seniors?\b|four[- ]year (degree|college|universit)|"
-                      r"\bcollege (student|or graduate)|enrolled in college", re.I)
-MASTER = re.compile(r"(?<!scrum )(?<!web)\bmaster(?:'?s|stud\w*|and\w*|ant\w*|program\w*)?\b(?! data| branch| class| plan\b| agreement| service| of cerem| key| schedule| node| record)|"
+                      r"\bcollege (student|or graduate)|enrolled in college|\b(?:first|second|third|1st|2nd|3rd)[- ]year (?:university |college )?students?\b|"
+                      r"\ban(?:ul|ii) (?:i{1,3}|iv|[1-4])\b(?!.{0,12}\bmaster)", re.I)
+MASTER = re.compile(r"(?<!scrum )(?<!web)\bmaster(?:'?s|stud\w*|and\w*|ant\w*|anzi\w*|at\w*|program\w*)?\b(?! data| branch| class| plan\b| agreement| service| of cerem| key| schedule| node| record)|"
                     r"\bmsc\b|\bmeng\b|\bmtech\b|bac ?\+ ?[45]\b|\bmagistrale\b|\bpostgrad\w*|\bgraduate (student|degree|program|school)|ecole d.ing|"
                     r"\bms\b(?=\s*(/|,|or|and|degree|in\b|student)?\s*(phd|degree|in\b|student))", re.I)
 PHD = re.compile(r"\bphd\w*|\bdoctora\w*|\bdphil\b", re.I)
 STUDY = re.compile(r"pursu|enrol|student|studying|study|studies|degree|currently|candidate|obtain|complet|working toward|in the process|immatrikul|"
-                   r"eingeschrieben|studium|studier|\betud|prepar|cursus|formation|\becole|iscritt|laurea|undergrad|universit|qualification|background", re.I)
+                   r"eingeschrieben|studium|studier|\betud|prepar|cursus|formation|\becole|iscritt|laurea|undergrad|universit|qualification|background|\bstudii\w*|\bfacultat|absolv|\bmasteran[dz]", re.I)
 PURSUING = re.compile(r"pursu|enrol|student|studying|currently (in|a|an|doing|obtaining|completing)|in the process|working toward|immatrikul|eingeschrieben|"
-                      r"studierst|studierende|\betudiant|iscritt|undergrad|candidate|in your .{0,20}year", re.I)
+                      r"studierst|studierende|\betudiant|iscritt|undergrad|candidate|in your .{0,20}year|\bmasteran[dz]\w*|\binscris\w*|\bin curs\b|\ban(?:ul|ii) (?:\w+ )?(?:terminal|universitar|de studi\w*|[iv]+\b|[1-6]\b)|\ban terminal", re.I)
 NOT_LEVEL = re.compile(r"work(ing)? (closely |directly |side by side )?(with|alongside)|mentor|our (team|founders|engineers)|team of|founded|colleague|"
                        r"\$ ?\d|/ ?hr|per hour|hourly|salary|compensation|stipend|pay (range|rate)|\u20ac ?\d|chf ?\d|eur ?\d|pln|"
-                       r"related field of|return offer|convert|after graduat", re.I)
+                       r"related field of|return offer|convert|after graduat|\bsalari\w*|\d (?:lei|ron)\b", re.I)
 FINISHED = re.compile(r"hai conseguito|\blaureat[oi]\b|recent(ly)? graduat|abgeschlossenes (studium|bachelor|master)|have (already )?(completed|obtained|earned) (a|your|an) "
-                      r"(bachelor|master|bsc|msc|university|degree)|(completed|finished|holds?|hold) (a |your )?(bachelor|bsc)('?s)?( degree)?", re.I)
+                      r"(bachelor|master|bsc|msc|university|degree)|(completed|finished|holds?|hold) (a |your )?(bachelor|bsc)('?s)?( degree)?|"
+                      r"\babsolvent\w* (?:de |al |ai |a |cu )?(?:\w+ )?(?:studii|facultat|licent|universit)|\bstudii superioare|diploma de licenta", re.I)
 FINAL = re.compile(r"final[- ]year|last year of (your|their|a|the)|end[- ]of[- ]stud|fin d.etudes|graduation (internship|project|assignment)|afstude\w+|abschlussarbeit|"
-                   r"final (semester|stage) of|\bpfe\b|derniere annee|(bachelor|master)('?s)? thesis|masterarbeit|bachelorarbeit", re.I)
-PENULTIMATE = re.compile(r"penultimate|second[- ]to[- ]last year|(?:one|1) year (left|remaining|before graduat)", re.I)
+                   r"final (semester|stage) of|\bpfe\b|derniere annee|(bachelor|master)('?s)? thesis|masterarbeit|bachelorarbeit|\ban(?:ul)? terminal|\bultimul an\b|lucrar\w* de (?:licenta|disertatie|diploma)", re.I)
+PENULTIMATE = re.compile(r"penultimate|penultimul an|second[- ]to[- ]last year|(?:one|1) year (left|remaining|before graduat)", re.I)
 UNPAID = re.compile(r"\bunpaid\b|\bunbezahlt\w*|non[- ]remunere\w*|(internship|position|role) is (voluntary|not paid|not remunerated)|academic credit only|"
-                    r"no (financial |monetary )?(compensation|remuneration) (is|will be)|non retribuito", re.I)
+                    r"no (financial |monetary )?(compensation|remuneration) (is|will be)|non retribuito|\bneremunerat\w*|(?<!concediu )\bneplatit\w*", re.I)
 PART = re.compile(r"\bpart[- ]time\b|\bteilzeit\b|working student|werkstudent\w*|temps partiel|"
-                  r"\b(1\d|20|24)\s*(-\s*\d\d\s*)?(h|hours|hrs|std|stunden|heures)\s*(/|per|a|pro|par|each)?\s*(week|woche|semaine|wk)", re.I)
-FULL = re.compile(r"\bfull[- ]time\b|\bvollzeit\b|temps plein|\b(35|37|37\.5|38|40)\s*(h|hours|hrs|std|stunden|heures)\b", re.I)
+                  r"\b(1\d|20|24)\s*(-\s*\d\d\s*)?(h|hours|hrs|std|stunden|heures|(?:de )?ore)\s*(/|per|a|pro|par|each|pe)?\s*(week|woche|semaine|wk|sapt\w*)|\bnorma (?:redusa|partiala)|\b[4-6]\s*(?:h|ore)\s*(?:/|pe)\s*zi\b", re.I)
+FULL = re.compile(r"\bfull[- ]time\b|\bvollzeit\b|temps plein|\b(35|37|37\.5|38|40)\s*(h|hours|hrs|std|stunden|heures|(?:de )?ore)\b|\bnorma intreaga|\b8\s*(?:h|ore)\s*(?:/|pe)\s*zi\b", re.I)
 CITIZEN = re.compile(r"\b(us|u\.s\.|united states|american) (citizen|person|national)|security clearance|\bitar\b|must be a (us|u\.s\.)|"
                      r"citizenship (is )?required|green card|lawful permanent resident", re.I)
 CLEARANCE_OK = re.compile(r"not required|beneficial but|or (be )?eligib|regardless of|equal (employment )?opportunity|without regard|discriminat|veteran", re.I)
@@ -76,24 +80,24 @@ NATIONS = {"us": "US", "u.s.": "US", "american": "US", "uk": "UK", "british": "U
            "norwegian": "Norway", "finnish": "Finland", "austrian": "Austria", "belgian": "Belgium", "portuguese": "Portugal", "czech": "Czechia", "romanian": "Romania", "hungarian": "Hungary", "greek": "Greece",
            "turkish": "Turkey", "japanese": "Japan", "korean": "South Korea", "brazilian": "Brazil", "mexican": "Mexico", "european": "Europe", "eu": "EU"}
 DEADLINE = re.compile(r"(deadline|apply (by|before|until|no later than)|applications? (close|due|are open until|open until|must be (submitted|received))|closing date|"
-                      r"bewerbungsfrist|bewerbungsschluss|bis zum|date limite|avant le|submit[^.\n]{0,30}\bby)", re.I)
-PAY = re.compile(r"(?:(?:\u20ac|\$|\u00a3|chf|eur|euro|gbp|usd|pln|sek|dkk)\s?\d[\d.,' ]*\d?k?|\d[\d.,' ]*\d\s?(?:\u20ac|chf|euros?|eur|gbp|usd|pln|zl|sek|dkk|\u00a3))"
+                      r"bewerbungsfrist|bewerbungsschluss|bis zum|date limite|avant le|submit[^.\n]{0,30}\bby|termen(?:ul)? limita|data limita|(?:aplic|inscri|candidat|depun|trimit)\w*[^.\n]{0,60}\bpana\b)", re.I)
+PAY = re.compile(r"(?:(?:\u20ac|\$|\u00a3|chf|eur|euro|gbp|usd|pln|sek|dkk|\bron)\s?\d[\d.,' ]*\d?k?|\d[\d.,' ]*\d\s?(?:de )?(?:\u20ac|chf|euros?|eur|gbp|usd|pln|zl|sek|dkk|\u00a3|ron\b|lei\b))"
                  r"(?:\s*(?:-|\u2013|to|bis|and)\s*(?:\u20ac|\$|\u00a3|chf|eur|pln)?\s?\d[\d.,' ]*\d?k?)?"
                  r"(?:\s*(?:gross|brut|brutto|net|before tax)\w*)?"
-                 r"(?:\s*(?:/|per|a|an|pro|par|je|each)\s*(?:hour|hr|h\b|month|mo\b|week|year|annum|monat|mois|stunde|heure|day))?", re.I)
+                 r"(?:\s*(?:/|per|a|an|pro|par|je|each|pe)\s*(?:hour|hr|h\b|month|mo\b|week|year|annum|monat|mois|stunde|heure|day|luna|ora\b))?", re.I)
 
 LANGUAGES = {
-    "German": r"german|deutsch\w*", "French": r"french|francais\w*|franzosisch\w*", "Italian": r"italian\w*", "Spanish": r"spanish|espanol\w*|spanisch\w*",
-    "Dutch": r"dutch|nederlands\w*|niederlandisch\w*", "Polish": r"polish(?! your| up| and| the)", "Swedish": r"swedish", "Danish": r"danish", "Czech": r"czech(?! rep)",
+    "German": r"german[ae]?|deutsch\w*", "French": r"french|francais\w*|franzosisch\w*|francez[ae]", "Italian": r"italian\w*", "Spanish": r"spanish|espanol\w*|spanisch\w*|spaniol[ae]",
+    "Dutch": r"dutch|nederlands\w*|niederlandisch\w*|olandez[ae]|neerlandez[ae]", "Polish": r"polish(?! your| up| and| the)|polonez[ae]", "Swedish": r"swedish", "Danish": r"danish", "Czech": r"czech(?! rep)",
     "Hebrew": r"hebrew", "Japanese": r"japanese", "Mandarin": r"mandarin|chinese", "Portuguese": r"portuguese", "Norwegian": r"norwegian", "Finnish": r"finnish",
-    "English": r"english|englisch\w*|anglais\w*|inglese|ingles", "Romanian": r"romanian", "Hungarian": r"hungarian", "Greek": r"greek", "Turkish": r"turkish", "Korean": r"korean", "Arabic": r"arabic", "Russian": r"russian",
+    "English": r"english|englisch\w*|anglais\w*|inglese|ingles|englez[ae]", "Romanian": r"romanian|limb(?:a|ii) roman[ae]", "Hungarian": r"hungarian|maghiar[ae]", "Greek": r"greek", "Turkish": r"turkish", "Korean": r"korean", "Arabic": r"arabic", "Russian": r"russian",
     "Ukrainian": r"ukrainian", "Bulgarian": r"bulgarian", "Croatian": r"croatian", "Serbian": r"serbian", "Slovak": r"slovak(?! rep)", "Slovenian": r"slovenian?", "Estonian": r"estonian", "Latvian": r"latvian",
     "Lithuanian": r"lithuanian", "Icelandic": r"icelandic", "Hindi": r"hindi", "Vietnamese": r"vietnamese", "Thai": r"thai", "Catalan": r"catalan",
 }
 BEGINNER = re.compile(r"\ba[12]\b|basic|beginner|elementary|little|anfanger|debutant", re.I)
 FLUENT = (r"fluen\w*|proficien\w*|native|mother tongue|business[- ]level|professional (level|working)|excellent|very good|strong|good|c1|c2|b2|"
           r"fliessend\w*|verhandlungssicher\w*|sehr gute|gute|courant\w*|maitris\w*|required|mandatory|must|speak\w*|command|knowledge|in wort und schrift|"
-          r"erforderlich|kenntnisse|sprachkenntnisse|bilingual")
+          r"erforderlich|kenntnisse|sprachkenntnisse|bilingual|avansat\w*|cunostint\w*|cunoas\w*|cunoscator\w*|nivel|bun[ae]?|vorbi\w*|stapan\w*|nativ\w*")
 STOPWORDS = {
     "English": "the and of to you with for our we in are your will".split(), "German": "und der die das mit fur wir du ist im eine den zu".split(),
     "French": "et les des vous nous pour dans une est avec sur votre".split(), "Italian": "di che per con una sono nel della dei tuo".split(),
@@ -127,7 +131,7 @@ def sentences(text):
                 soft_section = len(low.split()) <= 9
             elif HARD_HEAD.search(low) and len(low.split()) <= 9:
                 soft_section = False
-        for s in re.split(r"(?<=[.!?;])\s+(?=[A-Z0-9\"'(])", line):
+        for s in re.split(r"(?<=[.!?;])\s+(?=[A-Z0-9\"'(\u00c0-\u00de\u0102\u0218\u021a\u015e\u0162])", line):
             if s.strip():
                 out.append((s.strip(), soft_section or bool(SOFT.search(fold(s)))))
     return out
@@ -139,6 +143,17 @@ def _cut(s, limit=170):
 
 
 # ---------------------------------------------------------------- facts
+# "Students in their final year or in a master's programme": the first half are bachelor's students.
+FINAL_OR_MASTER = re.compile(r"(?:final[- ]year|last year|\ban(?:ul)? terminal|ultimul an)(?:(?!\bof (?:an? |your |their |the )?master|\bde master)[^.;]){0,40}\b(?:or|sau)\b[^.;]{0,30}\bmaster", re.I)
+# A thesis that you may write there is no condition, and work "alongside your final year" is an offer.
+MAY_WRITE = re.compile(r"\b(?:alongside|parallel to|next to)\b[^.;]{0,20}\b(?:final|last) year|\b(?:can|could|may|possib\w*|opportunit\w*|option\w*|poti|optional\w*)\b[^.;]{0,80}(?:thesis|arbeit|licenta|disertati)|(?:thesis|arbeit|licenta|disertati)\w*[^.;]{0,40}\b(?:possible|optional)", re.I)
+
+
+# "You are a student or recently graduated": no level, but no doubt either.
+ANY_STUDENT = re.compile(r"\b(?:enrolled|studying)\b[^.;]{0,50}\b(?:universit|college|degree|higher education)|\bpursuing (?:an? |your )?(?:\w+ ){0,2}degree\b|\b(?:esti|sunteti|fii) student|"
+                         r"\bstudent\w*(?: ?\(?/?[aei]+\)?)?(?:,| sau| ori| /) (?:\w+ )?absolvent|\bstudent\w*(?: ?\(?/?[aei]+\)?)? (?:la|in|al|ai) (?:o |un )?(?:\w+ )?(?:facult|universit|an\b|anul|anii)", re.I)
+
+
 def levels(sents):
     """({'bachelor','master','phd'} accepted, the sentence that says so)."""
     primary, other = [], []
@@ -151,20 +166,24 @@ def levels(sents):
             continue
         if re.search(r"or (higher|above|equivalent)|and above", low) and "bachelor" in found:
             found |= {"master", "phd"}
+        if "master" in found and FINAL_OR_MASTER.search(low):
+            found.add("bachelor")
         (primary if PURSUING.search(low) else other).append((found, s))
     chosen = primary or other
     accepted = set().union(*[f for f, _ in chosen]) if chosen else set()
     return accepted, (chosen[0][1] if chosen else "")
 
 
-DURATION = re.compile(r"(?P<pre>(?:at least|min(?:imum)?(?:\s+\w+){0,2}?(?:\s+(?:of|is))?|mindestens|au moins|almeno|up to|max(?:imum)?(?: of)?|bis zu|jusqu.a)\s*:?\s*(?:a\s)?)?"
-                      r"\b(?P<a>\d{1,2})\s*(?P<plus>\+)?(?:\s*(?:-|\u2013|\u2014|to|or|bis|a|/|and)\s*(?P<b>\d{1,2}))?\s*(?P<plus2>\+)?[\s-]*"
-                      r"(?P<u>months?|monat\w*|mois|mesi|weeks?|woch\w*|semaines?|mos?\b)", re.I)
+DURATION = re.compile(r"(?P<pre>(?:at least|min(?:imum)?(?:\s+\w+){0,2}?(?:\s+(?:of|is))?|mindestens|au moins|almeno|minim\w*(?: de)?|cel putin|up to|max(?:imum)?(?: of)?|maxim\w*(?: de)?|bis zu|jusqu.a|pana la)\s*:?\s*(?:a\s)?)?"
+                      r"\b(?P<a>\d{1,2})\s*(?P<plus>\+)?(?:\s*(?:-|\u2013|\u2014|to|or|bis|a|/|and|sau|si)\s*(?P<b>\d{1,2}))?\s*(?P<plus2>\+)?[\s-]*(?:de\s+)?"
+                      r"(?P<u>months?|monat\w*|mois|mesi|weeks?|woch\w*|semaines?|mos?\b|lun[ai]\b|saptaman\w*)", re.I)
 DUR_CONTEXT = re.compile(r"intern|praktik|\bstage|stagi|placement|duration|dauer|duree|period|program|commit|availab|length|full[- ]time|vollzeit|minimum|at least|"
-                         r"mindestens|contract|verfugbar|durata|fellowship|residency|\bstart|summer|consecutive", re.I)
+                         r"mindestens|contract|verfugbar|durata|fellowship|residency|\bstart|summer|consecutive|perioad|practica|minim|cel putin|norma intreaga", re.I)
 DUR_NOISE = re.compile(r"experience|within|first \d|every \d|last \d|past \d|previous|notice|hear back|respon|vest|parental|\bleave\b|vacation|holiday|probation|"
                        r"runway|\bago\b|in just|roadmap|\bold\b|before|return offer|full[- ]time offer|look back|months later|review|paid time|days off|growth|raised|"
-                       r"since|graduat\w* (within|in the)|on[- ]?site week|enrol\w* for|remaining|after the internship", re.I)
+                       r"since|graduat\w* (within|in the)|on[- ]?site week|enrol\w* for|remaining|after (?:\w+ing )?(?:the|this|your) (?:internship|programme?)|(?:months?|weeks?) (?:per|a|each|every) year|experient|vechime|\bproba\b|concediu|\bultimele\b", re.I)
+# "Gain experience in our programme (duration of 6 months)": what stands right before the number counts more than the rest.
+DUR_SAID = re.compile(r"\b(?:duration|length|dauer|duree|durata|perioada)\b([^.;\d]{0,25})$", re.I)
 
 
 def duration(sents):
@@ -176,18 +195,22 @@ def duration(sents):
     found = {"least": [], "plain": [], "most": []}
     for s, soft in sents:
         low = fold(s)
-        low = re.sub(r"\b(%s)\b(?=[\s-]*(?:\(\d+\)\s*)?(?:to |or |- ?)?(?:\w+[\s-])?(?:month|week))" % "|".join(NUMBERS), lambda m: str(NUMBERS[m.group(1)]), low)
+        low = re.sub(r"\b(%s)\b(?=[\s-]*(?:\(\d+\)\s*)?(?:to |or |- ?)?(?:\w+[\s-])?(?:month|week|luni\b|saptaman))" % "|".join(NUMBERS), lambda m: str(NUMBERS[m.group(1)]), low)
         low = re.sub(r"(\d)\s*\((\d+)\)", r"\1", low)
-        if not DUR_CONTEXT.search(low) or DUR_NOISE.search(low):
+        noise = DUR_NOISE.search(low)
+        if not DUR_CONTEXT.search(low):
             continue
         for m in DURATION.finditer(low):
-            weekly = bool(re.match(r"w|sem", m.group("u")))
+            said = DUR_SAID.search(low[:m.start()]) if noise else None
+            if noise and (not said or DUR_NOISE.search(said.group(1))):
+                continue
+            weekly = bool(re.match(r"w|s", m.group("u")))
             unit = 1 if weekly else WEEKS_PER_MONTH
             a, b = int(m.group("a")), int(m.group("b") or m.group("a"))
             if (weekly and not 4 <= a <= 60) or (not weekly and not 1 <= a <= 24):
                 continue
             pre, name = m.group("pre") or "", "weeks" if weekly else "months"
-            if re.match(r"up|max|bis zu|jusqu", pre):
+            if re.match(r"up|max|bis zu|jusqu|pana", pre):
                 found["most"].append((0, "up to %d %s" % (a, name), s))
             elif pre or m.group("plus") or m.group("plus2"):
                 found["least"].append((a * unit, "at least %d %s" % (a, name), s))
@@ -206,14 +229,14 @@ def _date(month, year, last=False):
     return (dt.date(year + (month == 12), month % 12 + 1, 1)) - dt.timedelta(days=1)
 
 
-RANGE = re.compile(r"\b(%s)\b\.?(?:\s+\d{1,2}(?:st|nd|rd|th)?\b)?(?:,?\s*(20\d\d))?\s*(?:-|\u2013|\u2014|to|through|thru|until|till|and|bis|a|au|/)\s*(?:the\s|end of\s|late\s|early\s|mid[- ])?"
+RANGE = re.compile(r"\b(%s)\b\.?(?:\s+\d{1,2}(?:st|nd|rd|th)?\b)?(?:,?\s*(20\d\d))?\s*(?:-|\u2013|\u2014|to|through|thru|until|till|and|bis|a|au|pana (?:in|la)|si|/)\s*(?:the\s|end of\s|late\s|early\s|mid[- ])?"
                    r"(?:\d{1,2}(?:st|nd|rd|th)?\s+)?(%s)\b\.?(?:\s+\d{1,2}(?:st|nd|rd|th)?\b)?(?:,?\s*(20\d\d))?" % (MONTH, MONTH), re.I)
 START = re.compile(r"(?:start(?:s|ing)?(?: date| dates| on| in| from| as of| around| by|:)*|begin(?:s|ning)?(?: in| on)?|commenc\w+(?: in| on)?|beginn\w*:?(?: ab| im| zum)?|"
-                   r"startdatum:?|debut\w*:?(?: en| a partir de)?|a partir de|a compter de|ab(?: sofort oder)?|from|as of|kick(?:s|ing)?[- ]?off(?: in)?)\s*:?\s*(?:early |mid[- ]|late |the |around |of |in )*"
+                   r"startdatum:?|debut\w*:?(?: en| a partir de)?|a partir de|a compter de|incep\w*(?: cu| din| de la)?|din|ab(?: sofort oder)?|from|as of|kick(?:s|ing)?[- ]?off(?: in)?)\s*:?\s*(?:early |mid[- ]|late |the |around |of |in )*"
                    r"(?:\d{1,2}(?:st|nd|rd|th|\.)?\s+(?:of )?)?\b(%s)\b\.?(?:\s+\d{1,2}(?:st|nd|rd|th)?\b)?(?:,?\s*(20\d\d))?" % MONTH, re.I)
-DATE_CONTEXT = re.compile(r"intern|praktik|\bstage|stagi|program|start|begin|summer|placement|availab|period|duration|dates|week|month|full[- ]time|fellowship", re.I)
+DATE_CONTEXT = re.compile(r"intern|praktik|\bstage|stagi|program|start|begin|summer|placement|availab|period|duration|dates|week|month|full[- ]time|fellowship|perioad|practica|incep|durat|disponib|desfas", re.I)
 DATE_NOISE = re.compile(r"appl(y|ication)|review|interview|hiring|graduat|deadline|founded|raised|since|series [a-e]\b|launched|recruit|rolling|posted|closed? on|bewerb|candidature|"
-                        r"\bsupport from\b|academic year", re.I)
+                        r"\bsupport from\b|academic year|aplic|inscri|candidat|interviu|recrutar|absolv|termen|fondat|infiint|\bmerg(?:e[sd]?|er|ing)\b|acqui[rs]|fuzion", re.I)
 
 
 def dates(sents, season):
@@ -242,6 +265,13 @@ def dates(sents, season):
 
 GRADUATING = re.compile(r"\bgraduat(ing|ion)\b|\bgraduate (in|by|between|from|no|on|with a)\b|\bgraduate:")
 SEASONS = {"winter": 1, "spring": 4, "summer": 7, "fall": 10, "autumn": 10}
+# "Students graduating in 2030 or later are not eligible": the date is the one of those who may not apply.
+NOT_THEM = re.compile(r"\b(?:not|cannot|can.?t|aren.?t|unable|no longer)\b[^.;]{0,30}\b(?:eligible|apply|consider\w*|accept\w*|qualif\w*|suitable)\b|\bineligible\b")
+
+
+def _months_on(month, n):
+    n += month[0] * 12 + month[1] - 1
+    return n // 12, n % 12 + 1
 
 
 def graduation_window(sents):
@@ -263,7 +293,18 @@ def graduation_window(sents):
         if not points:
             continue
         lo, hi = min(p[0] for p in points), max(p[1] for p in points)
-        if re.search(r"or (later|after|beyond|onwards?)|no earlier than|after|\bonwards?\b|\+", low):
+        if NOT_THEM.search(low):
+            if re.search(r"or (later|after|beyond|onwards?)|\bonwards?\b", low):
+                lo, hi = (2000, 1), _months_on(lo, -1)
+            elif re.search(r"or (earlier|before)\b", low):
+                lo, hi = _months_on(hi, 1), (2099, 12)
+            elif re.search(r"\bafter\b", low):
+                lo = (2000, 1)
+            elif re.search(r"\bbefore\b", low):
+                hi = (2099, 12)
+            else:
+                continue
+        elif re.search(r"or (later|after|beyond|onwards?)|no earlier than|after|\bonwards?\b|\+", low):
             hi = (2099, 12)
         elif re.search(r"or (earlier|before)|no later than|\bbefore\b|\bby\b", low) and len(points) == 1:
             lo = (2000, 1)
@@ -334,17 +375,29 @@ def find_deadline(sents, today):
     return ""
 
 
+# Money, but not the pay. The last of these words before an amount says what it is, otherwise what follows it at once.
+EXTRA = re.compile(r"(?P<extra>meal|lunch|voucher|ticket|tichet|\bbon(?:uri)?\b|vacation|vacant|referral|recomandare|\bprima de\b)|salar|\bpay|\bpaid|wage|compensat|stipend|remunerat|gehalt|lohn|vergut|retribu|gratific", re.I)
+
+
+def _extra(text, m):
+    before = list(EXTRA.finditer(fold(text[max(0, m.start() - 50):m.start()])))
+    behind = EXTRA.search(re.split(r"[,;+&]|\b(?:and|plus|si|und|et|cu|with)\b", fold(text[m.end():m.end() + 25]))[0])
+    said = before[-1] if before else behind
+    return bool(said and said.group("extra"))
+
+
 def find_pay(sents):
     for s, _ in sents:
         low = fold(s)
-        if not re.search(r"salary|pay|compens|stipend|remunerat|allowance|gratification|vergut|gehalt|wage|gross|brut|/ ?h|per (hour|month)|a month|hourly|retribu|lohn", low):
+        if not re.search(r"salary|pay|compens|stipend|remunerat|allowance|gratification|vergut|gehalt|wage|gross|brut|/ ?h|per (hour|month)|a month|hourly|retribu|lohn|salari|\d (?:de )?(?:lei|ron)\b", low):
             continue
         if re.search(r"raised|series [a-f]\b|valuation|funding|revenue|million|billion|\bbn\b|budget|referral|\d ?m\b", low):
             continue
         # fold() keeps the currency signs, so the wording can be shown as it is
-        m = PAY.search(s) or PAY.search(low)
-        if m and re.search(r"\d{2}", m.group(0)):
-            return re.sub(r"\s+", " ", m.group(0)).strip(" ,.")
+        for where in (s, low):
+            for m in PAY.finditer(where):
+                if re.search(r"\d{2}", m.group(0)) and not _extra(where, m):
+                    return re.sub(r"\s+", " ", m.group(0)).strip(" ,.")
     return ""
 
 
@@ -405,12 +458,14 @@ def judge(text, profile, region="", title="", today=None):
             ask("Aimed at %s students" % _level_words(accepted), s)
         else:
             stop("For %s students only" % _level_words(accepted), s)
+    elif any(not soft and ANY_STUDENT.search(fold(x)) and not NOT_LEVEL.search(fold(x)) for x, soft in sents):
+        good.append("Open to students, no level is named")
     done = next((x for x, soft in sents if not soft and FINISHED.search(fold(x)) and not PURSUING.search(fold(x))), "")
     if done and level not in accepted and "graduate" not in kinds:
         ask("They seem to want a finished degree", done)
     year, years = studies.get("year"), studies.get("years")
-    final = next((x for x, soft in sents if not soft and FINAL.search(fold(x)) and not PENULTIMATE.search(fold(x))), "")
-    if final and year and years and int(year) < int(years) and "thesis" not in kinds and not re.search(r"\bor\b.{0,40}(penultimate|second|2nd|any year)", fold(final)):
+    final = next((x for x, soft in sents if not soft and FINAL.search(fold(x)) and not PENULTIMATE.search(fold(x)) and not MAY_WRITE.search(fold(x))), "")
+    if final and year and years and int(year) < int(years) and "thesis" not in kinds and not re.search(r"\bor\b.{0,40}(penultimate|second|2nd|any year)|\ban(?:ul|ii) (?:de studi\w* )?(?:i{1,3}|[1-3])\b", fold(final)):
         if re.search(r"end[- ]of[- ]stud|fin d.etudes|thesis|afstude|abschluss|masterarbeit|bachelorarbeit|\bpfe\b|graduation (internship|project|assignment)", fold(final)) \
                 and re.search(r"\bor\b|\boder\b|\bou\b", fold(final)):
             ask("Mentions a final-year or thesis project", final)

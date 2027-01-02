@@ -2,6 +2,7 @@
 import copy
 import datetime as dt
 import json
+import os
 import unittest
 from unittest import mock
 
@@ -586,6 +587,15 @@ class Everything(WithTools):
         self.assertIn("taken back already", self.no("undo", id=first))
         for strange in ("../../profile", "u-../../profile", "u-000000000000", "profile"):
             self.assertIn("can no longer be taken back", self.no("undo", id=strange))
+
+    def test_two_changes_in_the_same_moment(self):
+        """A computer's clock for files can stand still for a moment, and then the last change must still be the last."""
+        first = self.do("remove", ids=["m1"])[0]["slip"]["id"]
+        file = self.store.path("trash", "undo", first + ".json")
+        later = file.stat().st_mtime_ns + 5 * 10 ** 9
+        os.utime(str(file), ns=(later, later))
+        second = self.do("remove", ids=["m2"])[0]["slip"]["id"]
+        self.assertEqual([self.do("undo")[0]["undone"] for _ in range(2)], [second, first])
 
     def test_a_posting_that_the_app_forgot(self):
         slip = self.do("remove", ids=["m1"])[0]["slip"]

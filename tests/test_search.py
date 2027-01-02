@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from app import boards, postings, search, sources
+from app import boards, paths, places, postings, search, sources
 from app.store import StoreError
 from app.util import today, write_json
 from tests.helpers import PROFILE, WithStore
@@ -43,6 +43,22 @@ class Search(WithStore):
         self.assertEqual((r["new"], r["closed"]), (2, 1))
         self.assertEqual((m["Harbour"]["region"], m["Harbour"]["country"]), ("EU", "Germany"))
         self.assertEqual(self.run_search()["new"], 0)
+
+    def test_every_place_gets_its_turn(self):
+        ranked = [{"region": r, "n": n} for r, most in (("EU", 9), ("Japan", 3), ("US", 2)) for n in range(most)]
+        order = search.in_turns(ranked, {"EU": 3, "Japan": 2, "US": 1})
+        self.assertEqual("".join(p["region"][0] for p in order), "EEEJEEEJUEEEJU")
+        self.assertEqual([p["n"] for p in order if p["region"] == "EU"], list(range(9)))  # the best first in each place
+        self.assertEqual(search.in_turns(ranked, {}), ranked)  # anywhere: only the fit counts
+
+        self.store.save_profile({"search": {"regions": {"EU": 3, "Japan": 2}}})
+        closed = "You are enrolled in a PhD programme. " + "We build tools for sailors and we care about clear code. " * 8
+        posts = [posting("Firm%d" % n, "Software Engineer Intern", "Lyon, France", n, text=closed) for n in range(40)] + [posting("Pier", "Software Engineer Intern", "Tokyo, Japan", 50, text=LONG)]
+        profile, companies = self.store.profile(), search.load_companies(self.store)
+        ranked = search.shortlist(posts, profile, search.Startups(companies, self.store.path(".cache", "yc.json")), self.store)
+        found = search.pick(self.store, ranked, profile, lambda *a: None, search.Clock(), open_limit=8, workers=2)
+        self.assertEqual([m["company"] for m in found.values() if m["state"] == "new"], ["Pier"])  # although 40 others stand before it
+        self.assertLess(len(found), 12)
 
     def test_a_posting_comes_in_only_once(self):
         self.run_search()
@@ -232,6 +248,80 @@ class Reading(WithStore):
         self.assertIn("sailors", self.store.posting(a["id"]))
         self.assertNotIn("No dates", self.store.app(a["id"])["fit"]["why"])
         self.assertEqual(len(list(Path(self.store.root, "trash", "files").glob("*posting.txt"))), 1)
+
+
+class LittleSaid(WithStore):
+    """Postings of which a list says little: job sites that repeat them, addresses instead of titles, programmes that name no kind of work."""
+
+    def search(self, posts, **answers):
+        def read(url, board=None, company=""):
+            return dict({"title": "", "location": "", "text": LONG, "deadline": "", "url": url}, **answers.get(url.split("/")[3], {}))
+        with mock.patch.object(sources, "loaders", return_value=[("list", "List", lambda: posts)]), mock.patch.object(sources, "read_boards", return_value=([], {}, [], [])), mock.patch.object(postings, "read", side_effect=read):
+            search.run(self.store)
+        return {m["company"]: m for m in self.store.matches().values()}
+
+    def on_a_job_site(self, company, title):
+        return sources.post(company, title, ["Iasi, Romania"], "https://site.example/%s/%s" % (company.split()[0].lower(), title.replace(" ", "-").lower()), today(), "Hipo", intern=True)
+
+    def test_a_job_site_repeats_what_a_company_shows(self):
+        found = self.search([self.on_a_job_site("Acme Romania", "Software Engineer Intern"), posting("Acme", "Software Engineer Intern", "Iasi, Romania", 1), self.on_a_job_site("Globex Romania", "Software Engineer Intern")])
+        self.assertEqual({k: m["source"] for k, m in found.items()}, {"Acme": "Ashby", "Globex Romania": "Hipo"})  # there you would apply
+        found = self.search([self.on_a_job_site("Acme SRL", "Software Engineer Intern"), self.on_a_job_site("Acme SRL", "Data Science Intern")])
+        self.assertEqual(found["Acme SRL"]["title"], "Data Science Intern")
+        self.assertEqual(len(found), 3)
+
+    def test_the_page_says_more_than_its_address(self):
+        rough = [posting(x, "Data Intern Graz", "Graz, Austria", 1, rough=True) for x in ("Acme", "Globex")]
+        found = self.search(rough, acme={"title": "Data Science Intern (m/f/d)", "location": "Lyon, France", "posted": "2026-12-20"}, globex={"title": "Data Science Intern", "location": "Tokyo, Japan"})
+        m = found["Acme"]
+        self.assertEqual((m["title"], m["location"], m["country"], m["state"], m.get("rough")), ("Data Science Intern (m/f/d)", "Lyon, France", "France", "new", False))
+        self.assertEqual((found["Globex"]["state"], found["Globex"]["fit"]["why"]), ("closed", ["It is in Japan, which is not on your list"]))
+        rough = [posting(x, "Data Intern", "Austria", 2, rough=True) for x in ("Initech", "Hooli")]
+        found = self.search(rough, initech={"text": "Location\nGraz\nSalary\nEUR 2,000 a month\n" + LONG}, hooli={"text": "Location: see below\n" + LONG})
+        self.assertEqual([(found[x]["location"], found[x]["country"]) for x in ("Initech", "Hooli")], [("Graz", "Austria"), ("Austria", "Austria")])
+
+    def test_a_programme_that_names_no_kind_of_work(self):
+        found = self.search([posting(x, "Summer Internship 2027", "Berlin, Germany", 1) for x in ("Acme", "Globex")], acme={"text": LONG + "You join our software engineers and work as a backend developer."},
+                            globex={"text": LONG.replace("Python and SQL", "Good at talking").replace("code", "words") + "You help our sales team and our press office."})
+        self.assertEqual((found["Acme"]["state"], "Software" in found["Acme"]["dept"]), ("new", True))
+        self.assertEqual((found["Globex"]["state"], found["Globex"]["fit"]["why"]), ("closed", ["Its text names none of the kinds of work on your list"]))
+
+    def test_companies_that_hire_in_one_country(self):
+        lists = {"boards": {"greenhouse": {"acme": "Acme"}}, "local": {"Romania": {"page": {"https://globex.example/jobs": ["Globex", "Iasi, Romania"]}, "sitemap": {"https://jobs.initech.example/sitemap.xml": "Initech"}}}}
+        real = search.read_text
+        with mock.patch.object(search, "read_text", side_effect=lambda path, default="": json.dumps(lists) if str(path).endswith("companies.json") else real(path, default)):
+            wanted, other = (search.load_companies(None, {"search": {"regions": {x: 3}}}) for x in ("Romania", "Canada"))
+            self.assertEqual(search.company_at(self.store, "https://jobs.initech.example/job/Graz-Data-Intern/55/"), "Initech")
+        self.assertEqual((wanted["boards"]["page"], wanted["homes"]), ({"https://globex.example/jobs": "Globex"}, {("page", "https://globex.example/jobs"): "Iasi, Romania"}))
+        self.assertEqual((other["boards"]["page"], other["boards"]["sitemap"], other["boards"]["greenhouse"], other["homes"]), ({}, {}, {"acme": "Acme"}, {}))
+
+
+class Config(unittest.TestCase):
+    """The lists that come with the app."""
+
+    def read(self, name):
+        return json.loads((paths.CONFIG / name).read_text(encoding="utf-8"))
+
+    def test_companies(self):
+        c = self.read("companies.json")
+        everywhere = {(p, slug) for p, b in c["boards"].items() for slug in b}
+        for country, more in c["local"].items():
+            self.assertEqual(places.canonical(country), country)
+            self.assertFalse(everywhere & {(p, slug) for p, b in more.items() for slug in b})
+            for name in (x for b in more.values() for x in b.values() if isinstance(x, list)):
+                self.assertEqual((len(name), places.country_of(name[1])), (2, country), name)
+        for p, b in list(c["boards"].items()) + [x for more in c["local"].values() for x in more.items()]:
+            self.assertIn(p, boards.READERS)
+            for slug, name in b.items():
+                self.assertTrue(slug.strip() and (name if isinstance(name, str) else name[0]).strip(), slug)
+                self.assertEqual(slug.startswith("https://"), p in ("page", "sitemap", "feed", "list"), slug)
+                self.assertEqual("/" in slug, p in boards.PAIRS + ("phenom", "page", "sitemap", "feed", "list"), slug)
+
+    def test_sites(self):
+        for x in self.read("sites.json")["sites"]:
+            self.assertTrue(x["url"].startswith("https://") and x["about"].endswith("."), x["name"])
+            for country in x.get("countries") or []:
+                self.assertEqual(places.canonical(country), country)
 
 
 class Lists(unittest.TestCase):

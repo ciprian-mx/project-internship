@@ -127,14 +127,24 @@ def unpack(data, limit=64 * MB):
     return data
 
 
+def mended(text):
+    """Some sites encode their letters twice, so that "\u0219" arrives as two others. The second of them never stands in real text, which shows it."""
+    def once(m):
+        try:
+            return m.group(0).encode("latin-1").decode("utf-8")
+        except UnicodeDecodeError:
+            return m.group(0)
+    return re.sub("[\xc2-\xf4][\x80-\xbf]+", once, text) if re.search("[\x80-\x9f]", text) else text
+
+
 def decode(data, charset=""):
     if not charset:
         m = re.search(rb"""charset=["']?([A-Za-z0-9_-]{3,20})""", data[:2048])
         charset = m.group(1).decode("ascii") if m else "utf-8"
     try:
-        return data.decode(charset, "replace")
+        return mended(data.decode(charset, "replace"))
     except LookupError:
-        return data.decode("utf-8", "replace")
+        return mended(data.decode("utf-8", "replace"))
 
 
 def readable(text):

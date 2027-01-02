@@ -120,13 +120,14 @@ class App:
             matches = {k: m if m.get("kind") == "research" else dict(m, rated=score.of(m, profile, have)) for k, m in known.items()}
             data = {"profile": profile, "answers": safe(s.answers, []), "ideas": safe(s.ideas, []), "tasks": safe(s.tasks, {}), "people": safe(lambda: people.load(s), {}), "look": safe(lambda: mail.to_look(s, profile, apps), []), "matches": matches, "helper": safe(lambda: prepare.helper(s, self.demo), ""), "unprepared": safe(lambda: prepare.unprepared(s), []),
                     "requests": safe(s.requests, []), "state": safe(s.state, {}), "cvs": safe(s.cvs, []), "cv_sources": s.cv_sources(), "apps": apps, "session": prepare.session(apps, {k for k, m in from_match.items() if m.get("state") == "gone"}), "problems": problems, "stamp": stamp,
-                    "rights": {k: places.rights(profile, k) for k in (profile.get("search") or {}).get("regions") or {} if k not in ("Remote", "Other")}, "sources": safe(lambda: self.sources(profile), {})}
+                    "rights": {k: places.rights(profile, k) for k in (profile.get("search") or {}).get("regions") or {} if k not in ("Remote", "Other")},
+                    "towns": {k: places.country_of(k) for k in (profile.get("search") or {}).get("regions") or {} if k not in places.COUNTRIES and k not in places.GROUPS}, "sources": safe(lambda: self.sources(profile), {})}
             self.cache = (stamp, data)
         return dict(base, setup=False, assistant=models.describe(s, self.cache[1]["profile"]), desk=self.desk.view(), agent=self.agent.view(), **self.cache[1])
 
     def sources(self, profile):
         """Every place the search looks at: whether it is on, what it brought last time and what went wrong."""
-        last, known = self.store.state().get("sources") or {}, search.load_companies(self.store)
+        last, known = self.store.state().get("sources") or {}, search.load_companies(self.store, profile)
         broken = {(x[0], x[1]): x[2] for x in (last.get(sources.BOARDS) or {}).get("failed") or [] if len(x) == 3}
         return {"list": [dict(x, last=last.get(x["id"])) for x in sources.catalog(profile)], "companies": sum(len(b) for b in known["boards"].values()),
                 "followed": [dict(x, system=boards.NAMES[x["platform"]], url=boards.address(x["platform"], x["slug"]), problem=broken.get((x["platform"], x["slug"]), "")) for x in known["followed"]]}

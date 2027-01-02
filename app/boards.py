@@ -1,7 +1,8 @@
 """Reads the public job boards of single companies, and finds out which service a careers page uses.
 
 A board is (platform, slug, company name). The slug is the company's name on that platform; for Workday
-it is "tenant.wd3/Site", for Personio and Teamtailor the host, for a page, a feed or a list its address.
+it is "tenant.wd3/Site", for Personio and Teamtailor the host, for Oracle "host/site", for Eightfold "host/domain",
+for Phenom "host/country/language", and for a site map, a page, a feed or a list its address.
 Every reader returns a list of plain dicts made by post(), or raises when the board did not answer.
 """
 import datetime as dt
@@ -12,19 +13,23 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 from email.utils import parsedate_to_datetime
-from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
-from . import fields
+from . import fields, places
 from .net import BROWSER, MB, fetch, fetch_page, why
 from .util import Crew, fold, strip_html
 
 NAMES = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby", "smartrecruiters": "SmartRecruiters", "workday": "Workday", "workable": "Workable", "recruitee": "Recruitee",
-         "personio": "Personio", "teamtailor": "Teamtailor", "breezy": "Breezy", "bamboohr": "BambooHR", "rippling": "Rippling", "page": "Careers page", "feed": "Feed", "list": "List"}
+         "personio": "Personio", "teamtailor": "Teamtailor", "breezy": "Breezy", "bamboohr": "BambooHR", "rippling": "Rippling", "oracle": "Oracle", "eightfold": "Eightfold", "phenom": "Phenom",
+         "sitemap": "Careers site", "page": "Careers page", "feed": "Feed", "list": "List"}
 PLATFORMS = tuple(NAMES)
 
 
+LOUD = re.compile(r"[^\W\d_]{5,}")  # "BUCHAREST, Romania" reads better as "Bucharest, Romania"
+
+
 def post(company, title, locations, url, posted, source, **kw):
-    spots = [x.strip() for x in locations if x and x.strip()]
+    spots = [LOUD.sub(lambda m: m.group().capitalize() if m.group().isupper() else m.group(), x.strip(" \t\n,;")) for x in locations if x and x.strip(" \t\n,;")]
     named = [x for x in (re.sub(r"(?i)^\W*\d+\+? (locations|places|cities|offices)\b[\s,:*]*", "", x) for x in spots) if x]  # "8 locations, Sweden" stands above the list of them
     p = dict(company=(company or "").strip(), title=re.sub(r"\s+", " ", title or "").strip(), locations=named or spots,
              url=(url or "").strip(), posted=posted or "", source=source, terms=[], category="", degrees=[], sponsorship="",
@@ -98,7 +103,7 @@ class Gap:
             time.sleep(at - time.time())
 
 
-WORKDAY_GAP = Gap(1.0)  # Workday counts the requests to all its customers together
+WORKDAY_GAP, EIGHTFOLD_GAP = Gap(1.0), Gap(1.0)  # these two count the requests to all their customers together
 # What to type into the search box of a board that has thousands of jobs, by the kind of position you want.
 WORDS = {"internship": ("internship", "intern", "praktikum", "stage"), "working_student": ("working student", "werkstudent"), "thesis": ("thesis",), "coop": ("co-op",),
          "placement": ("placement",), "apprenticeship": ("apprentice",), "graduate": ("graduate",)}
@@ -303,6 +308,141 @@ def _rippling(slug, name, wanted, over):
     return out
 
 
+def _search(ask, wanted, most, each):
+    """Asks a large board for the first words of every position you want, page after page. ask(word, start) gives (rows, total), and a row is (key, title, row).
+
+    The best matches come first, so a page without a single such position ends a word. A site that stops answering
+    halfway, often because it wants a break, costs only what would have come after that."""
+    found = {}
+    for word in dict.fromkeys(w for k in wanted or ("internship",) for w in WORDS.get(k, ())[:each]):
+        start, total = 0, 1
+        while start < min(total, most):
+            try:
+                rows, total = ask(word, start)
+            except Exception:
+                if not found:
+                    raise
+                return list(found.values())
+            start += max(1, len(rows))
+            found.update((key, row) for key, _, row in rows)
+            if not any(fields.position_of(title or "") for _, title, _ in rows):
+                break
+    return list(found.values())
+
+
+def _oracle(slug, name, wanted, over):
+    """Oracle's service, at its own address or at one of the company."""
+    host, site = slug.split("/", 1)
+
+    def ask(word, start):
+        if start and over():
+            return [], 0
+        finder = "findReqs;siteNumber=%s,limit=100,offset=%d,keyword=%s,sortBy=RELEVANCY" % (quote(site), start, quote(word))
+        d = (_json("https://%s/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.secondaryLocations&finder=%s" % (host, finder)).get("items") or [{}])[0]
+        return [(j.get("Id"), j.get("Title"), j) for j in d.get("requisitionList") or []], int(d.get("TotalJobsCount") or 0)
+    return [post(name, j.get("Title"), [_join(j.get("PrimaryLocation"))] + [_join(x.get("Name")) for x in j.get("secondaryLocations") or []], "https://%s/hcmUI/CandidateExperience/en/sites/%s/job/%s" % (host, site, j.get("Id")),
+                 day(j.get("PostedDate")), "Oracle", dept=j.get("JobFamily") or "", until=day(j.get("PostingEndDate"))) for j in _search(ask, wanted, 200, 3)]
+
+
+def _eightfold(slug, name, wanted, over):
+    """Large companies with their own address, such as careers.acme.com/acme.com."""
+    host, domain = slug.split("/", 1)
+
+    def ask(word, start):
+        if start and over():
+            return [], 0
+        EIGHTFOLD_GAP.wait()
+        d = _json("https://%s/api/pcsx/search?domain=%s&query=%s&location=&start=%d" % (host, quote(domain), quote(word), start)).get("data") or {}
+        return [(j.get("id"), j.get("name"), j) for j in d.get("positions") or []], int(d.get("count") or 0)
+    return [post(name, j.get("name"), [_join(x) for x in j.get("standardizedLocations") or j.get("locations") or []], "https://%s/careers/job/%s?domain=%s" % (host, j.get("id"), domain), day(j.get("postedTs")), "Eightfold",
+                 dept=j.get("department") or "") for j in _search(ask, wanted, 100, 2)]
+
+
+def _phenom(slug, name, wanted, over):
+    """The search page of such a site carries its results with it, ten at a time."""
+    def ask(word, start):
+        if start and over():
+            return [], 0
+        page = fetch("https://%s/search-results?keywords=%s&from=%d&s=1" % (slug, quote(word), start), 30, BROWSER, tries=2, limit=8 * MB)
+        at = page.find("{", max(0, page.find("phApp.ddo")))
+        d = (json.JSONDecoder().raw_decode(page[at:])[0] if "phApp.ddo" in page and at > 0 else {}).get("eagerLoadRefineSearch") or {}
+        return [(j.get("jobId"), j.get("title"), j) for j in (d.get("data") or {}).get("jobs") or []], int(d.get("totalHits") or 0)
+    return [post(name, j.get("title"), [x for x in j.get("multi_location") or [] if isinstance(x, str)] or [j.get("cityStateCountry") or j.get("location") or ""],
+                 "https://%s/job/%s/%s" % (slug, j.get("jobId"), re.sub(r"[^A-Za-z0-9]+", "-", j.get("title") or "").strip("-")), day(j.get("postedDate")), "Phenom",
+                 intern=bool(re.search(r"\bintern", str(j.get("type") or ""), re.I)), dept=j.get("category") if isinstance(j.get("category"), str) else "") for j in _search(ask, wanted, 100, 2)]
+
+
+# ---------------------------------------------------------------- the site map of a careers site
+CITY_TITLE = re.compile(r"/job/([^/]+)/([^/]+)/\d+/(\d+)/?$")  # /job/new-york/sales-intern/104/480154
+WORDS_ONLY = re.compile(r"/job/([^/]+)/(\d+)(?:-[a-z]{2}_[A-Z]{2})?/?$")  # /job/New-York-Sales-Intern-NY-10001/137983/
+ABOUT_JOBS = re.compile(r"/[\w-]*(?:jobs?|careers?|vacanc|positions?|openings?|roles?|offers?|offres|stellen|karriere|cariere|joburi|internships?|students?)[\w-]*/", re.I)
+NO_JOB = re.compile(r"/(?:news\w*|blogs?|press\w*|media|stories|story|events?|articles?|insights?|help|support|comunicate\w*|stiri|people|locations?|category|categories|tags?|search[\w-]*)/", re.I)
+LOC = re.compile(r"(?i)<loc>\s*(?:<!\[CDATA\[)?\s*([^<\]\s]+)")
+SMALL = {"a", "an", "and", "at", "de", "for", "in", "of", "on", "or", "the", "to", "und", "with"}
+SHORT = {"ai", "bi", "hr", "it", "ml", "pr", "qa", "ui", "ux", "r&d", "rf", "sap", "vr"}  # they stay in capitals, and are no state at the end
+LAENDER = set("BW BY BE BB HB HH HE MV NI NW RP SL SN ST SH TH".split())
+
+
+def _spaced(words):
+    """["marketing", "intern", "hr"] -> "Marketing Intern HR"."""
+    return " ".join(w if w != w.lower() or w in SMALL else w.upper() if w in SHORT else w[:1].upper() + w[1:] for w in words if w)
+
+
+def _city(words):
+    """(number of words, "City, Country") for the city that a list of words begins with. A city that the app does not know counts as one word."""
+    city, country = max((places.city(sep.join(words[:5]), start=True) for sep in "- "), key=lambda x: len(x[0]))
+    n = len(re.split(r"[ -]+", city)) if city else 1
+    return n, ", ".join(x for x in (_spaced(words[:n]), places.label(country)) if x)
+
+
+def from_address(url):
+    """(title, place, number) of the job behind an address of a careers site, or None. Most services write both into it."""
+    path = unquote(html.unescape(urlsplit(url).path))
+    m = CITY_TITLE.search(path)
+    if m:
+        spot = m.group(1).replace("-", " ")
+        return _spaced(m.group(2).split("-")), ", ".join(x for x in (_spaced(spot.split()), places.label(places.city(spot)[1])) if x), m.group(3)
+    m = WORDS_ONLY.search(path)
+    if m:
+        words, code, state = [w for w in re.split(r"[-\s]+", m.group(1)) if w], "", ""
+        while len(words) > 2 and re.match(r"^(?=.*\d)[A-Z0-9]{3,8}$", words[-1]) and not re.match(r"^20\d\d$", words[-1]):
+            code = words.pop()
+        if len(words) > 2 and re.match(r"^[A-Z]{1,3}$", words[-1]) and (len(words[-1]) == 1 or code) and words[-1].lower() not in SHORT:
+            state = words.pop()
+        n, place = _city(words) if fields.position_of(" ".join(words)) else (1, words[0] if words else "")  # only what you look for needs the exact place
+        if "," not in place and state in LAENDER and len(code) == 5:
+            place += ", Germany"
+        return " ".join(words[n:] or words), place, m.group(2)
+    if ABOUT_JOBS.search(path) and not NO_JOB.search(path):
+        for part in reversed([x for x in path.split("/") if x]):
+            words = [w for w in re.split(r"[-_+\s]+", re.sub(r"\.\w{2,5}$", "", part)) if w]
+            if len(words) > 1 and fields.position_of(" ".join(words)):
+                city, country = places.city(" ".join(words))
+                country = country or next(iter(places.named_in(" ".join(words))), "")
+                return _spaced(words), ", ".join(x for x in (_spaced(city.split()), places.label(country)) if x), ""
+    return None
+
+
+def _sitemap(url, name, wanted, over):
+    """The list of its pages that a careers site keeps for search engines: one address for every job, with its title and mostly its place in it.
+
+    Both are rough. The page itself says them better, once the app opens it."""
+    text = fetch(url, 40, limit=24 * MB)
+    links = [html.unescape(x) for x in LOC.findall(text)]
+    if re.search(r"(?i)<sitemapindex", text[:3000]):
+        parts, links = [x for x in links if re.search(r"(?i)job|career|vacanc|position", urlsplit(x).path)] or links, []
+        for x in parts[:8]:
+            if links and over():
+                break
+            links += [html.unescape(y) for y in LOC.findall(fetch(x, 40, limit=24 * MB))]
+    found = {}
+    for link in sorted(dict.fromkeys(links), key=lambda x: not re.search(r"/en(?:[-_]\w+)?/", x)):  # the same job may have a page in every language
+        job = from_address(link)
+        if job:
+            found.setdefault(job[2] or link, post(name, job[0], [job[1]], link, "", "Careers site", rough=True))
+    return list(found.values())
+
+
 # ---------------------------------------------------------------- a page, a feed or a list by its address
 def _items(node):
     """Every schema.org JobPosting inside a JSON-LD block."""
@@ -330,6 +470,26 @@ def place_of(node):
 
 
 ANCHOR = re.compile(r"(?is)<a\b[^>]*?\bhref\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s>]+)[^>]*>(.*?)</a>")
+# What a link to a list says, such as "View open internships", and what only names the kind of a position.
+NO_TITLE = re.compile(r"(?i)^(?:(?:view|see|browse|find|explore|show|learn|read|discover|visit|all|our|more)\b|apply (?:now|here|online)\b|open (?:positions?|roles?|internships?|jobs?)\b|search (?:jobs?|internships?|all|our|open|for)\b|back to\b|check out\b)")
+ONLY_KIND = re.compile(r"(?i)^\W*(?:(?:paid|summer|winter|spring|autumn|fall|student|full[- ]?time|part[- ]?time|\d+ months?)\W+)*(?:interns?|internships?|trainee(?:ship)?s?|working student|werkstudent\w*|praktikum|stage|stagiu|thesis|"
+                       r"apprentice(?:ship)?|junior|entry[- ]level|graduate|co-?op|placement)(?:\W+(?:program(?:me)?|position|role|full[- ]?time|part[- ]?time|\d+ months?))*\W*$")
+
+
+def _card(lines):
+    """(title, place) from the lines inside one link of a list, or None when they name no position.
+
+    Many lists write the title first and the kind below it: "Oslo, Norway · Internship · Posted 10 November"."""
+    rows = [[y.strip() for y in re.split(r"\s*[·•|]\s*", x) if y.strip()] for x in lines[:20]]
+    title = next((x for row in rows for x in row if 6 <= len(x) <= 160 and fields.position_of(x)), "")
+    if ONLY_KIND.match(title):
+        first = rows[0][0]
+        title = "%s (%s)" % (first, title) if first != title and len(first) <= 120 else ""
+    if len(title.split()) < 2 or NO_TITLE.search(title):
+        return None
+    rest = [y.strip() for row in rows for x in row if x != title for y in re.split(r"\s+[–—-]\s+", x) if 1 < len(y.strip()) < 60]
+    place = next((x for x in rest if places.city(x)[0] or places.named_in(x)), "")
+    return title, place or next((x for x in lines if x not in title and len(x) < 60), "")
 
 
 def from_page(name, url, page=None, final=None):
@@ -350,10 +510,9 @@ def from_page(name, url, page=None, final=None):
     if not found:
         for href, inner in ANCHOR.findall(page):
             href, lines = html.unescape(href.strip("\"' ")), [x.strip(" -\t") for x in strip_html(re.sub(r"(?i)</?(span|td|dd|dt|time|small|strong)\b[^>]*>", "\n", inner)).split("\n") if x.strip(" -\t")]
-            title = next((x for x in lines if 6 <= len(x) <= 160 and fields.position_of(x)), "")
-            link = without_tracking(urljoin(base, href))
-            if title and re.match(r"^https?://", link) and link.split("#")[0] != base.split("#")[0] and len(title.split()) > 1:
-                found.setdefault((link, ""), post(name, title, [x for x in lines if x != title and len(x) < 60][:1], link, "", "Careers page"))
+            link, card = without_tracking(urljoin(base, href)), _card(lines)
+            if card and re.match(r"^https?://", link) and link.split("#")[0] != base.split("#")[0]:
+                found.setdefault((link, ""), post(name, card[0], [card[1]], link, "", "Careers page"))
     return list(found.values())
 
 
@@ -455,7 +614,8 @@ def raw_address(url):
 
 
 READERS = {"greenhouse": _greenhouse, "lever": _lever, "ashby": _ashby, "smartrecruiters": _smartrecruiters, "workday": _workday, "workable": _workable, "recruitee": _recruitee, "personio": _personio,
-           "teamtailor": _teamtailor, "breezy": _breezy, "bamboohr": _bamboohr, "rippling": _rippling, "page": lambda url, name, *_: from_page(name, url),
+           "teamtailor": _teamtailor, "breezy": _breezy, "bamboohr": _bamboohr, "rippling": _rippling, "oracle": _oracle, "eightfold": _eightfold, "phenom": _phenom, "sitemap": _sitemap,
+           "page": lambda url, name, *_: from_page(name, url),
            "feed": lambda url, name, *_: from_feed(name, fetch(url, 40)), "list": lambda url, name, *_: from_table(name, fetch(raw_address(url), 40))}
 
 
@@ -468,8 +628,8 @@ def read_board(platform, slug, name, wanted=("internship",), over=lambda: False)
     return READERS[platform](slug, name, tuple(wanted), over)
 
 
-def read_boards(boards, progress=None, over=lambda: False, workers=12, wanted=None, positions=("internship",), order=lambda platform, slug: 0, patience=150):
-    """Reads many boards at once. boards: {platform: {slug: company name}}.
+def read_boards(boards, progress=None, over=lambda: False, workers=12, wanted=None, positions=("internship",), order=lambda platform, slug: 0, patience=150, homes=None):
+    """Reads many boards at once. boards: {platform: {slug: company name}}. homes: {(platform, slug): place} for companies whose lists name no place.
 
     Returns the postings, {platform: boards that answered}, the boards left unread because over() became
     true (time ran out or you pressed Stop) and those that failed: [((platform, slug, name), what happened)].
@@ -479,7 +639,10 @@ def read_boards(boards, progress=None, over=lambda: False, workers=12, wanted=No
     out, read, failed, answered = [], {}, [], set()
 
     def one(job):
-        res = read_board(job[0], job[1], job[2], positions, over)
+        res, home = read_board(job[0], job[1], job[2], positions, over), (homes or {}).get(job[:2])
+        for p in res if home else []:
+            if not any(places.country_of(x) for x in p["locations"]):
+                p["locations"] = [home]
         return [p for p in res if wanted(p)] if wanted else res
 
     # Workday wants its requests one after the other, so it has threads of its own and holds up nobody else.
@@ -499,7 +662,10 @@ def read_boards(boards, progress=None, over=lambda: False, workers=12, wanted=No
 
 
 # ---------------------------------------------------------------- which service is behind a link
-SLUG = r"([A-Za-z0-9][A-Za-z0-9._%-]*)"
+SLUG = r"([A-Za-z0-9][A-Za-z0-9._%-]{0,120})"
+# The first part of a company's address, from its own beginning on. Without an end, a long run of letters in a page would take minutes.
+HOST = r"(?<![a-z0-9._-])([a-z0-9][a-z0-9-]{0,62}"
+PAIRS = ("workday", "oracle", "eightfold")  # these need two parts
 TRACES = [
     ("greenhouse", r"greenhouse\.io/embed/job_(?:board|app)(?:/js)?\?(?:[^\"'\s]*?&(?:amp;)?)?for=" + SLUG),
     ("greenhouse", r"boards-api(?:\.eu)?\.greenhouse\.io/v1/boards/" + SLUG),
@@ -507,12 +673,14 @@ TRACES = [
     ("lever", r"(?:jobs|api)\.lever\.co/(?:v0/postings/)?" + SLUG), ("lever_eu", r"(?:jobs|api)\.eu\.lever\.co/(?:v0/postings/)?" + SLUG),
     ("ashby", r"(?:jobs\.ashbyhq\.com|api\.ashbyhq\.com/posting-api/job-board)/" + SLUG),
     ("smartrecruiters", r"(?:careers|jobs)\.smartrecruiters\.com/" + SLUG), ("smartrecruiters", r"api\.smartrecruiters\.com/v1/companies/" + SLUG),
-    ("workday", r"([a-z0-9_-]+\.wd\d+)\.myworkdayjobs\.com/(?:wday/cxs/[^/\"'\s]+/)?(?:[a-z]{2}(?:-[A-Za-z]{2,4})?/)?([A-Za-z0-9_-]+)"),
-    ("workable", r"apply\.workable\.com/(?!api\b|j/)" + SLUG), ("workable", r"(?<![a-z.])(?!www\b|apply\b|help\b|resources\b)([a-z0-9-]+)\.workable\.com"),
-    ("recruitee", r"(?<![a-z.])(?!www\b|api\b|docs\b)([a-z0-9-]+)\.recruitee\.com"),
-    ("personio", r"([a-z0-9-]+\.jobs\.personio\.(?:de|com))"), ("teamtailor", r"(?<![a-z.])(?!www\b|api\b|docs\b|app\b|support\b|assets[\w-]*\b|images\b|cdn\b)([a-z0-9-]+(?:\.[a-z]{2})?\.teamtailor\.com)"),
-    ("breezy", r"(?<![a-z.])(?!www\b|app\b|assets\w*\b|gallery\b)([a-z0-9-]+)\.breezy\.hr"), ("bamboohr", r"(?<![a-z.])(?!www\b|api\b|resources\w*\b|help\b)([a-z0-9-]+)\.bamboohr\.com/(?:careers|jobs|js)"),
+    ("workday", HOST + r"(?:_[a-z0-9_-]{1,40})?\.wd\d{1,4})\.myworkdayjobs\.com/(?:wday/cxs/[^/\"'\s]{1,80}/)?(?:[a-z]{2}(?:-[A-Za-z]{2,4})?/)?([A-Za-z0-9_-]{1,80})"),
+    ("workable", r"apply\.workable\.com/(?!api\b|j/)" + SLUG), ("workable", r"(?!www\b|apply\b|help\b|resources\b)" + HOST + r")\.workable\.com"),
+    ("recruitee", r"(?!www\b|api\b|docs\b)" + HOST + r")\.recruitee\.com"),
+    ("personio", HOST + r"\.jobs\.personio\.(?:de|com))"), ("teamtailor", r"(?!www\b|api\b|docs\b|app\b|support\b|assets[\w-]{0,40}\b|images\b|cdn\b|tt\b)" + HOST + r"(?:\.[a-z]{2})?\.teamtailor\.com)"),
+    ("breezy", r"(?!www\b|app\b|assets\w{0,40}\b|gallery\b)" + HOST + r")\.breezy\.hr"), ("bamboohr", r"(?!www\b|api\b|resources\w{0,40}\b|help\b)" + HOST + r")\.bamboohr\.com/(?:careers|jobs|js)"),
     ("rippling", r"ats\.rippling\.com/(?:[a-z]{2}-[A-Z]{2}/)?(?!api\b)" + SLUG),
+    ("oracle", r"//([a-z0-9][a-z0-9.-]{2,80})/hcmUI/CandidateExperience/[a-z-]{2,8}/sites/([A-Za-z0-9_-]{1,60})"),
+    ("eightfold", r"//([a-z0-9][a-z0-9.-]{2,80})/careers(?:/job/\d{1,20}[\w%-]{0,200})?/?\?(?:[^\s\"'<>]{0,200}?&(?:amp;)?)?domain=([a-z0-9][a-z0-9.-]{2,60})"),
 ]
 TRACES = [(p, re.compile(rx, re.I)) for p, rx in TRACES]
 NOT_A_SLUG = {"embed", "js", "jobs", "job", "careers", "api", "v0", "v1", "static", "assets", "www", "postings", "company", "companies", "search", "login", "wday", "oneclick-ui", "en", "de", "fr"}
@@ -523,9 +691,9 @@ def traces(text):
     count = {}
     for platform, rx in TRACES:
         for m in rx.finditer(text or ""):
-            if platform == "workday":
-                key = ("workday", "%s/%s" % (m.group(1).lower(), m.group(2)))
-                bad = m.group(2).lower() in NOT_A_SLUG
+            if platform in PAIRS:
+                key = (platform, "%s/%s" % (m.group(1).lower(), m.group(2)))
+                bad = m.group(2).lower() in NOT_A_SLUG and platform != "oracle"
             else:
                 slug = m.group(1).rstrip(".")
                 key, bad = (("lever", "eu:" + slug) if platform == "lever_eu" else (platform, slug if platform in ("smartrecruiters", "workable", "ashby", "greenhouse", "lever", "rippling") else slug.lower())), slug.lower() in NOT_A_SLUG
@@ -540,7 +708,8 @@ def address(platform, slug):
     return {"greenhouse": "https://boards.greenhouse.io/" + slug, "lever": "https://jobs.%slever.co/%s" % ("eu." if slug.startswith("eu:") else "", slug.split(":")[-1]), "ashby": "https://jobs.ashbyhq.com/" + slug,
             "smartrecruiters": "https://careers.smartrecruiters.com/" + slug, "workday": "https://%s.myworkdayjobs.com/%s" % (host, slug.split("/", 1)[-1]), "workable": "https://apply.workable.com/%s/" % slug,
             "recruitee": "https://%s.recruitee.com/" % slug, "personio": "https://%s/" % slug, "teamtailor": "https://%s/jobs" % slug, "breezy": "https://%s.breezy.hr/" % slug,
-            "bamboohr": "https://%s.bamboohr.com/careers" % slug, "rippling": "https://ats.rippling.com/%s/jobs" % slug}.get(platform, slug)
+            "bamboohr": "https://%s.bamboohr.com/careers" % slug, "rippling": "https://ats.rippling.com/%s/jobs" % slug, "oracle": "https://%s/hcmUI/CandidateExperience/en/sites/%s" % (host, slug.split("/", 1)[-1]),
+            "eightfold": "https://%s/careers?domain=%s" % (host, slug.split("/", 1)[-1]), "phenom": "https://%s/search-results" % slug, "sitemap": "https://%s/" % urlsplit(slug).netloc}.get(platform, slug)
 
 
 class NotFound(Exception):
@@ -558,6 +727,22 @@ def _title(page):
     return re.sub(r"(?i)\b(careers?|jobs?|karriere|current openings|open positions)\b( at)?", "", best).strip(" -|:")[:60]
 
 
+def behind(page, final):
+    """[(platform, slug)] of the services that show themselves in how a page is built, and not in a link."""
+    u, out = urlsplit(final), []
+    path = re.match(r"^/[a-z]{2,8}/[a-z-]{2,8}(?=/|$)", u.path)
+    if "phApp.ddo" in page and path:
+        out.append(("phenom", u.netloc + path.group(0)))
+    domain = re.search(r"""["']?domain["']?\s*[:=]\s*["']([a-z0-9-]{1,60}\.[a-z.]{2,20})["']""", page) if "eightfold" in page else None
+    if domain:
+        out.append(("eightfold", "%s/%s" % (u.netloc, domain.group(1))))
+    links = [urljoin(final, html.unescape(h.strip("\"' "))) for h, _ in ANCHOR.findall(page)]
+    if sum(1 for x in set(links) if urlsplit(x).netloc == u.netloc and (CITY_TITLE.search(urlsplit(x).path) or WORDS_ONLY.search(urlsplit(x).path))) > 1 or (
+            re.search(r"(?i)job|career|karriere|join", u.netloc) and re.search(r"(?i)successfactors|radancy|tmp\.com/", page)):
+        out.append(("sitemap", "https://%s/sitemap.xml" % u.netloc))
+    return out
+
+
 def find(url, name="", wanted=("internship",)):
     """What the app can read behind a link that you paste: {platform, slug, name, url, postings}. Raises NotFound."""
     url = (url or "").strip()
@@ -572,7 +757,7 @@ def find(url, name="", wanted=("internship",)):
             options = [("feed", final)]
         else:
             pages.append((page, final))
-            options = traces(final) or traces(page)
+            options = traces(final) or traces(page) or behind(page, final)
             if not options:  # a home page: look one step further
                 links = [urljoin(final, html.unescape(h.strip("\"' "))) for h, inner in ANCHOR.findall(page) if CAREERS.search(h) or CAREERS.search(strip_html(inner)[:60])]
                 for link in list(dict.fromkeys(x.split("#")[0] for x in links if re.match(r"^https?://", x)))[:4]:
@@ -584,13 +769,15 @@ def find(url, name="", wanted=("internship",)):
                     except Exception:
                         continue
                     pages.append((inner_page, inner_final))
-                    options = traces(inner_final) or traces(inner_page)
+                    options = traces(inner_final) or traces(inner_page) or behind(inner_page, inner_final)
                     if options:
                         break
     for platform, slug in options[:3]:
         try:
             posts = read_board(platform, slug, name or "", wanted)
         except Exception:
+            continue
+        if platform == "sitemap" and not posts:
             continue
         guess = name or title or next((p["company"] for p in posts if p["company"]), "") or re.sub(r"[-_.]+", " ", slug.split(":")[-1].split("/")[0].split(".")[0]).strip().title()
         if platform == "list":

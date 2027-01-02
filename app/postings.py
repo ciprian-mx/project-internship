@@ -3,7 +3,9 @@
 Known job platforms are read through their public JSON; any other page through its schema.org
 JobPosting data, or as plain text when it has none.
 """
+import html
 import json
+import os
 import re
 import threading
 import time
@@ -180,6 +182,58 @@ def _job_posting(node):
     return None
 
 
+def _with_lines(text, shown):
+    """Some sites take the tags out of their data, and every line break with them. The page that people see still has them."""
+    if "\n" in text or len(text) < 600:
+        return text
+    at = [i for i, c in enumerate(shown) if c.isalnum()]
+    flat, want = "".join(shown[i] for i in at), "".join(c for c in text if c.isalnum())
+    start = flat.find(want[:60])
+    same = len(os.path.commonprefix([flat[start:], want])) if start >= 0 else 0  # after the text there may be rests of a style sheet
+    if same <= 0.8 * len(want):
+        return text
+    end = at[start + same - 1] + 1
+    return shown[at[start]:end] + re.match(r"[^\w\s]{0,3}", shown[end:]).group()  # with the full stop
+
+
+def _words_of(j, page=""):
+    """The whole text of a JobPosting. Some sites keep the description short and put the rest into other fields, often the same text several times."""
+    parts = []
+    for k in ("description", "responsibilities", "qualifications", "educationRequirements", "experienceRequirements", "skills", "jobBenefits"):
+        t = strip_html(strip_html(j[k])) if isinstance(j.get(k), str) else ""
+        if t and (k == "description" or (len(t) > 150 and not any(t[40:140] in x for x in parts))):
+            parts.append(t)
+    if any("\n" not in x for x in parts):
+        shown = strip_html(re.sub(r"(?is)<(script|style)\b.*?</\1>", " ", page))
+        parts = [_with_lines(x, shown) for x in parts]
+    return "\n".join(parts[1:] if len(parts) > 1 and len(parts[0]) < 400 and len(parts[1]) > 1000 else parts)  # only an introduction
+
+
+def _inside(page, start, tag):
+    """What stands between an opening tag, which ends at start, and its closing tag."""
+    depth = 1
+    for m in re.finditer(r"(?i)<(/?)%s\b[^>]*>" % tag, page[start:start + MB]):
+        depth += -1 if m.group(1) else 1
+        if not depth:
+            return page[start:start + m.start()]
+    return page[start:start + 60000]
+
+
+def _microdata(page):
+    """The JobPosting of a page that has it in its tags, as all careers sites made with SuccessFactors do. None without a description."""
+    parts = lambda name: [strip_html(_inside(page, m.end(), m.group(1))) for m in re.finditer(r"""(?i)<(\w+)\b[^>]*\bitemprop=["']%s["'][^>]*>""" % name, page) if m.group(1).lower() != "meta"]
+    meta = lambda name: [html.unescape(x) for x in re.findall(r"""(?i)<meta\b[^>]*\bitemprop=["']%s["'][^>]*\bcontent=["']([^"']*)""" % name, page)]
+    text = "\n".join(dict.fromkeys(x for x in parts("description") if x))
+    if len(text) < MIN_TEXT:
+        return None
+    where = [re.sub(r",\s*[\d -]{4,10}$", "", x) for x in meta("streetAddress") or meta("addressLocality")]  # without the postcode
+    posted = re.match(r"^\w{3} (\w{3}) (\d\d) [\d:]+ \w+ (\d{4})$", (meta("datePosted") or [""])[0])
+    return dict(title=(parts("title") or [""])[0], location="; ".join(where[:6]), text=text, deadline="", generated=True,
+                posted="%s-%02d-%s" % (posted.group(3), MONTHS.index(posted.group(1)) + 1, posted.group(2)) if posted and posted.group(1) in MONTHS else (meta("datePosted") or [""])[0][:10])
+
+
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+DATE = re.compile(r"^\d{4}-\d\d-\d\d$")
 PROSE = re.compile(r"desc|content|qualif|respons|require|overview|summary|body|role|company|text|html", re.I)
 
 
@@ -221,11 +275,15 @@ def _page(url):
             j = _job_posting(json.loads(block.strip(), strict=False))
         except ValueError:
             continue
-        if j and j.get("description"):
-            until = str(j.get("validThrough") or "")[:10]
+        words = _words_of(j, page) if j else ""
+        if j and (j.get("description") or len(words) >= MIN_TEXT):
+            until, posted = (str(j.get(k) or "")[:10] for k in ("validThrough", "datePosted"))
             by = j.get("hiringOrganization")
-            return dict(title=str(j.get("title") or ""), location="; ".join(place_of(j.get("jobLocation"))[:3]), text=strip_html(strip_html(str(j["description"]))),
-                        deadline=until if re.match(r"^\d{4}-\d{2}-\d{2}$", until) else "", generated=True, url=final, company=strip_html(str((by.get("name") if isinstance(by, dict) else by) or "")).strip()[:120])
+            return dict(title=html.unescape(str(j.get("title") or "")), location="; ".join(place_of(j.get("jobLocation"))[:3]), text=words, posted=posted if DATE.match(posted) else "",
+                        deadline=until if DATE.match(until) else "", generated=True, url=final, company=strip_html(str((by.get("name") if isinstance(by, dict) else by) or "")).strip()[:120])
+    tagged = _microdata(page)
+    if tagged:
+        return dict(tagged, url=final)
     m = re.search(r"(?is)<main[^>]*>(.*?)</main>", page) or re.search(r"(?is)<body[^>]*>(.*)</body>", page)
     title, text = "", strip_html(m.group(1) if m else page)
     if len(text) < MIN_TEXT:
@@ -268,7 +326,7 @@ def _route(url, company=""):
     if host == "apply.workable.com" and m:
         return lambda: _workable(m.group(1), m.group(2))
     m = re.search(r"/sites/([^/]+)/(?:requisitions/preview|job)/(\d+)", path)
-    if host.endswith("oraclecloud.com") and m:
+    if m and (host.endswith("oraclecloud.com") or "/hcmUI/CandidateExperience/" in path):  # some companies show it at their own address
         return lambda: _oracle(host, m.group(1), m.group(2))
     if host == "jobs.apple.com" and "/details/" in path:
         return lambda: _apple(url)

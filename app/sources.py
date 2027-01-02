@@ -13,13 +13,15 @@ from urllib.parse import quote
 from . import fields, places
 from .boards import _date, day, from_table, lever_text, post, raw_address, read_board, read_boards, with_remote  # noqa: F401 (used by other modules)
 from .net import AGENT, BROWSER, MB, fetch, fetch_page  # noqa: F401
-from .util import Crew, strip_html
+from .util import Crew, fold, strip_html
 
 RAW = "https://raw.githubusercontent.com/"
 YC_ALL = RAW + "yc-oss/api/main/companies/all.json"
 YC_HIRING = RAW + "yc-oss/api/main/companies/hiring.json"
 # Lists that hold nothing but internships, also when a title does not say so.
 LISTS = ("SimplifyJobs", "CSCareers list", "SpeedyApply", "SpeedyApply AI", "Notify lists", "Canadian tech list", "Jobright")
+# Job sites that show again what the companies have on their own pages, where you would apply.
+REPEATS = ("Hipo", "juniors.ro")
 
 
 # ---------------------------------------------------------------- community lists on GitHub
@@ -234,6 +236,88 @@ TECH = {"ml", "research", "data", "software", "security", "hardware", "product",
 EUROPE = tuple(places.GROUPS["Europe"])
 
 
+# ---------------------------------------------------------------- Romania
+HIPO = "https://www.hipo.ro/locuri-de-munca/cautajob/"
+# Fairs, courses and pages that only lead to other pages stand there among the jobs, and a Romanian "auditor intern" is an internal auditor.
+NO_POSTING = re.compile(r"(?i)^programe de\b|[iî]nscrieri gratuite|recruitment day|career (?:fair|hub)|^bursa de|^t[aâ]rg|angajatori de top|"
+                        r"\b(?:auditor|controlor) intern\b|\b(?:coordonator|specialist|expert|responsabil|[sș]ef|analist|inspector|referent)\b[^-–|(]*\b(?:audit|control) intern\b")
+FOR_OTHERS = re.compile(r"(?i)\bhipo\b|^top jobs\b")  # accounts that show the jobs of many companies
+# The lists to read for a kind of position: a category, or a word that the title has to name.
+HIPO_LISTS = {"internship": ("Internship/Toate-Orasele", "Toate-Domeniile/Toate-Orasele/internship", "Toate-Domeniile/Toate-Orasele/intern"),
+              "working_student": ("Toate-Domeniile/Toate-Orasele/working-student",),
+              "graduate": ("Toate-Domeniile/Toate-Orasele/junior", "Toate-Domeniile/Toate-Orasele/trainee", "Management-Trainee/Toate-Orasele")}
+
+
+def employer(title):
+    """(title, company) when a job site shows the job of somebody else: "Tax Intern @Acme", "Analyst - Acme", "Acme - Analyst Internship", "Student Program at Acme (Graz)".
+    Without a company when it is not clear which part is its name."""
+    parts = re.split(r"\s+[-–|]\s+", title)
+    while len(parts) > 1 and places.city(parts[-1])[0]:
+        parts.pop()
+    work = [bool(fields.position_of(x)) for x in parts]
+    if len(parts) > 1 and not work[-1] and (work[0] or not fields.kind_of(parts[-1])):
+        return (title, "") if fields.kind_of(parts[-1]) else (" - ".join(parts[:-1]), parts[-1].strip())
+    if len(parts) > 1 and not work[0]:
+        return " - ".join(parts[1:]), parts[0].strip()
+    m = re.search(r"\bat ([A-Z][\w&.' -]{1,40}?)(?=\s*\(|$)", title)
+    return title, m.group(1) if m else ""
+
+
+def hipo_list(page, category=False):
+    """The jobs on one page of a list. In the category for internships every job is one, whatever its title says."""
+    out = []
+    for row in re.split(r'<div class="job-item', page)[1:]:
+        head = re.search(r'(?is)<a\b([^>]*\bclass="job-title"[^>]*)>(.*?)</a>', row)
+        link = re.search(r'\bhref="([^"]+)"', head.group(1)) if head else None
+        by = re.search(r'(?is)class="company-name"[^>]*>(.*?)</p>', row)
+        whole, company = strip_html(head.group(2)).strip() if head else "", strip_html(by.group(1)).strip() if by else ""
+        if not link or NO_POSTING.search(whole) or NO_POSTING.search(company):
+            continue
+        at = re.match(r"^(.*?)\s*@\s*(\S[^|]*)", whole)  # "Tax Intern @Acme"
+        title, named = (at.group(1), at.group(2).strip()) if at else (whole, "")
+        if not company or FOR_OTHERS.search(company):
+            title, company = (title, named) if named else employer(title)
+        where = re.search(r"(?is)fa-map-marker-alt[^>]*>\s*</i>(.*?)</span>", row)
+        spots = [x.strip() for x in strip_html(where.group(1)).split(",")] if where else []
+        spots = [x.title() if x.isupper() else x for x in spots if x and not re.search(r"(?i)hybrid|remote|national|alt ora", x)] or [places.city(whole)[0].title()]
+        d = re.search(r"\b(\d\d)-(\d\d)-(20\d\d)\b", strip_html(row))
+        out.append(post(company.split(" | ")[0] or "Hipo", re.sub(r"^ID\d+\s+", "", title), [x if places.country_of(x) not in ("", "Romania") else ("%s, Romania" % x).strip(", ") for x in spots],
+                        "https://www.hipo.ro" + link.group(1) if link.group(1).startswith("/") else link.group(1), "%s-%s-%s" % (d.group(3), d.group(2), d.group(1)) if d else "", "Hipo", intern=category))
+    return out
+
+
+def from_hipo(c, most=4):
+    """Internships in Romania, most of them in Bucharest. For a word the site shows the best hits first and then everything else, so a page without one is the last."""
+    def load(name):
+        out, category = [], name.startswith("Internship/")
+        for n in range(1, most + 1):
+            page = fetch(HIPO + name + ("/%d" % n if n > 1 else ""), 30)
+            found = [p for p in hipo_list(page, category) if category or fields.position_of(p["title"])]
+            out += found
+            if not found or "%s/%d" % (name, n + 1) not in page:
+                break
+        return out
+    want, found = fields.positions(c.prefs), {}
+    for p in _all_of([lambda x=x: load(x) for k, names in HIPO_LISTS.items() if k in want or (k == "internship" and want & INTERNS) for x in names]):
+        found.setdefault(p["url"], p)["intern"] |= p["intern"]  # most postings are in more than one of the lists
+    return list(found.values())
+
+
+def juniors_list(page, today):
+    """The jobs on the public list of juniors.ro. Those that only lead to LinkedIn are left out, because the app does not read LinkedIn."""
+    out = []
+    for row in re.split(r'<li class="job">', page)[1:]:
+        link, head = re.search(r"https://juniors\.ro/jobs/\d+/link", row), re.search(r"(?is)<h3[^>]*>(.*?)</h3>.*?<strong[^>]*>([^|<]*)", row)
+        facts = {k.strip(): strip_html(v).strip() for k, v in re.findall(r"(?i)<strong>([^<:]+):\s*</strong>([^<]+)", row)}
+        if not link or not head or "linkedin" in facts.get("Sursa", "").lower():
+            continue
+        ago = re.search(r"\b(\d+|o|un)\s+(ora|ore|zi|sapt|lun)\w*\s+in urma", fold(strip_html(row)))
+        days = {"ora": 0, "ore": 0, "zi": 1, "sapt": 7, "lun": 30}[ago.group(2)] * (int(ago.group(1)) if ago.group(1).isdigit() else 1) if ago else None
+        out.append(post(facts.get("Companie") or facts.get("Sursa"), strip_html(head.group(1)).strip(), ["%s, Romania" % x.strip() for x in strip_html(head.group(2)).split(",") if x.strip()] or ["Romania"], link.group(0),
+                        (today - dt.timedelta(days=days)).isoformat() if days is not None else "", "juniors.ro"))
+    return out
+
+
 class Context:
     """What the loaders need to know about the search."""
 
@@ -282,6 +366,8 @@ CATALOG = [
     ("himalayas", "Himalayas", "Remote internships for the countries on your list", "https://himalayas.app/jobs/internship", from_himalayas, lambda c: bool(fields.positions(c.prefs) & (INTERNS | {"working_student"}))),
     ("arbeitnow", "Arbeitnow", "Germany: internships, working student jobs and theses", "https://www.arbeitnow.com", from_arbeitnow, lambda c: c.wants_place("Germany")),
     ("jobtech", "Platsbanken", "Sweden: the public employment service", "https://arbetsformedlingen.se/platsbanken", from_jobtech, lambda c: c.wants_place("Sweden")),
+    ("hipo", "Hipo", "Romania: internships in every field, most of them in Bucharest", HIPO + "Internship/Toate-Orasele/", from_hipo, lambda c: c.wants_place("Romania")),
+    ("juniors", "juniors.ro", "Romania: internships and first jobs in IT", "https://juniors.ro/jobs", lambda c: juniors_list(fetch("https://juniors.ro/jobs", 30), c.today), lambda c: c.wants_place("Romania") and c.wants_field(TECH)),
 ]
 BOARDS = "boards"  # the switch for the job boards of single companies
 
